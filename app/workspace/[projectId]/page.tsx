@@ -9,6 +9,7 @@ import Canvas from "@/components/workspace/Canvas";
 import Toolbar from "@/components/workspace/Toolbar";
 import PropertiesPanel from "@/components/workspace/PropertiesPanel";
 import AIPromptBar from "@/components/workspace/AIPromptBar";
+import ArtboardQuickAdd from "@/components/workspace/ArtboardQuickAdd";
 import { ArrowLeft, Download } from "lucide-react";
 import Link from "next/link";
 
@@ -55,21 +56,20 @@ function WorkspaceContent() {
           <span className="rounded-md bg-white/[0.06] px-2 py-0.5 text-[10px] text-muted-foreground">
             iPhone 6.7&quot; — App Store
           </span>
-        </div>
-      </div>
 
-      {/* Top right — Export */}
-      <div className="absolute top-6 right-6 z-20 font-[family-name:var(--font-space-grotesk)]">
-        <button 
-          onClick={async () => {
-            // @ts-ignore
-            if (window.exportArtboards) await window.exportArtboards();
-          }}
-          className="flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/20 transition-all hover:scale-105 active:scale-95"
-        >
-          <Download className="h-4 w-4" />
-          Export
-        </button>
+          <div className="mx-1 h-4 w-px bg-white/[0.06]" />
+
+          <button 
+            title="Export Artboards"
+            onClick={async () => {
+              // @ts-ignore
+              if (window.exportArtboards) await window.exportArtboards();
+            }}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-primary transition-all hover:bg-white/[0.08] hover:scale-110 active:scale-95"
+          >
+            <Download className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* Canvas fills entire space */}
@@ -83,6 +83,9 @@ function WorkspaceContent() {
 
       {/* AI Prompt Bar (Bottom) */}
       <AIPromptBar />
+
+      {/* Contextual Artboard Controls */}
+      <ArtboardQuickAdd />
     </div>
   );
 }

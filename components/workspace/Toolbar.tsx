@@ -1,12 +1,14 @@
 "use client";
 
-import { useRef } from "react";
-import { MousePointer2, Type, Square, Circle, Image as ImageIcon, Plus, Minus } from "lucide-react";
+import { MousePointer2, Type, Square, Circle, Image as ImageIcon, Layout } from "lucide-react";
 import { useWorkspace } from "./WorkspaceProvider";
+import { useState, useRef } from "react";
+import PresetsMenu from "./PresetsMenu";
 
 export default function Toolbar() {
   const { addText, addRect, addCircle, addImage, addArtboard, removeArtboard, artboards, canvasRef } = useWorkspace();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showPresets, setShowPresets] = useState(false);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -29,8 +31,7 @@ export default function Toolbar() {
   };
 
   const handleAddArtboard = () => {
-    const nextNum = artboards.length + 1;
-    addArtboard(`Screen ${nextNum}`, 1290, 2796);
+    setShowPresets(!showPresets);
   };
 
   return (
@@ -81,20 +82,19 @@ export default function Toolbar() {
 
       <button
         onClick={handleAddArtboard}
-        className="group flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground"
-        title="Add Artboard"
+        className={`group flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+          showPresets 
+            ? "bg-primary text-white" 
+            : "text-muted-foreground hover:bg-white/[0.08] hover:text-foreground"
+        }`}
+        title="Artboard Tools"
       >
-        <Plus className="h-5 w-5 transition-transform group-hover:scale-110" />
+        <Layout className="h-5 w-5 transition-transform group-hover:scale-110" />
       </button>
 
-      <button
-        onClick={removeArtboard}
-        className="group flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground disabled:opacity-30 disabled:cursor-not-allowed"
-        title="Remove Artboard"
-        disabled={artboards.length === 0}
-      >
-        <Minus className="h-5 w-5 transition-transform group-hover:scale-110" />
-      </button>
+      {showPresets && (
+        <PresetsMenu onClose={() => setShowPresets(false)} />
+      )}
 
       <input
         type="file"

@@ -17,7 +17,6 @@ interface Artboard {
   height: number;
   background: fabric.Rect;
   label: fabric.FabricText;
-  dimText: fabric.FabricText;
 }
 
 interface WorkspaceContextType {
@@ -26,7 +25,9 @@ interface WorkspaceContextType {
   zoom: number;
   initCanvas: (el: HTMLCanvasElement) => fabric.Canvas;
   addArtboard: (name: string, width: number, height: number) => void;
+  addArtboardAt: (name: string, width: number, height: number, left: number, top: number) => void;
   removeArtboard: () => void;
+  removeArtboardById: (id: string) => void;
   addText: () => void;
   addRect: () => void;
   addCircle: () => void;
@@ -35,6 +36,10 @@ interface WorkspaceContextType {
   activeObject: fabric.Object | null;
   setZoom: (zoom: number) => void;
   fitToScreen: () => void;
+  undo: () => void;
+  redo: () => void;
+  selectedArtboardId: string | null;
+  setSelectedArtboardId: (id: string | null) => void;
   disposeCanvas: () => void;
 }
 
@@ -59,11 +64,15 @@ export function WorkspaceProvider({
   const canvasRef = useRef<fabric.Canvas | null>(null);
   const artboardsRef = useRef<Artboard[]>([]);
   const [artboards, setArtboards] = useState<Artboard[]>([]);
+  const [selectedArtboardId, setSelectedArtboardId] = useState<string | null>(null);
   const [zoom, setZoomState] = useState(1);
   const [activeObject, setActiveObject] = useState<fabric.Object | null>(null);
   const isPanning = useRef(false);
   const lastPanPoint = useRef<{ x: number; y: number } | null>(null);
   const spacePressed = useRef(false);
+  const undoStack = useRef<string[]>([]);
+  const redoStack = useRef<string[]>([]);
+  const isHandlingUndoRedo = useRef(false);
   const cleanupFns = useRef<Array<() => void>>([]);
 
   // ---- Artboard Clipping Isolation Engine ----
@@ -71,11 +80,10 @@ export function WorkspaceProvider({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    if (
-      artboardsRef.current.some(
-        (ab) => ab.background === obj || ab.label === obj || ab.dimText === obj
-      )
-    ) return;
+    // Never clip artboard-related technical objects (labels, backgrounds)
+    if ((obj as any).artboardId && (obj as any).role) {
+      return;
+    }
 
     // Skip technical UI / non-design elements
     if (!obj.selectable && !obj.evented) return;
@@ -113,6 +121,107 @@ export function WorkspaceProvider({
     canvas.getObjects().forEach((obj) => enforceArtboardClipping(obj));
     canvas.requestRenderAll();
   }, [enforceArtboardClipping]);
+
+  const saveState = useCallback(() => {
+    if (isHandlingUndoRedo.current || !canvasRef.current) return;
+    
+    // We store a combined snapshot of canvas JSON + artboards metadata
+    // Use toObject (which supports extra properties) and stringify manually
+    const canvasData = (canvasRef.current as any).toObject(['artboardId', 'role']);
+    
+    const snapshot = JSON.stringify({
+      canvas: canvasData,
+      artboards: artboardsRef.current.map(ab => ({
+        id: ab.id,
+        name: ab.name,
+        width: ab.width,
+        height: ab.height,
+      }))
+    });
+
+    if (undoStack.current.length > 50) undoStack.current.shift(); // Limit history
+    undoStack.current.push(snapshot);
+    redoStack.current = []; // Clear redo on new action
+  }, []);
+
+  const undo = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || undoStack.current.length === 0 || isHandlingUndoRedo.current) return;
+
+    isHandlingUndoRedo.current = true;
+    
+    // Current state to redo stack
+    const currentState = JSON.stringify({
+      canvas: canvas.toJSON(),
+      artboards: artboardsRef.current.map(ab => ({
+        id: ab.id,
+        name: ab.name,
+        width: ab.width,
+        height: ab.height
+      }))
+    });
+    redoStack.current.push(currentState);
+
+    const prevState = undoStack.current.pop()!;
+    const { canvas: canvasData, artboards: abData } = JSON.parse(prevState);
+
+    canvas.loadFromJSON(canvasData).then(() => {
+      const objects = canvas.getObjects();
+      
+      // Re-map artboard refs by finding objects with the stored IDs/roles
+      // Note: We need to ensure we tag them in addArtboard/addArtboardAt first.
+      const restoredArtboards: Artboard[] = abData.map((d: any) => {
+        return {
+          ...d,
+          background: objects.find(o => (o as any).artboardId === d.id && (o as any).role === 'background') as fabric.Rect,
+          label: objects.find(o => (o as any).artboardId === d.id && (o as any).role === 'label') as fabric.FabricText,
+        };
+      });
+
+      artboardsRef.current = restoredArtboards;
+      setArtboards(restoredArtboards); 
+      canvas.requestRenderAll();
+      isHandlingUndoRedo.current = false;
+    });
+  }, []);
+
+  const redo = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || redoStack.current.length === 0 || isHandlingUndoRedo.current) return;
+    
+    isHandlingUndoRedo.current = true;
+    
+    // Current state to undo stack
+    const currentState = JSON.stringify({
+      canvas: canvas.toJSON(),
+      artboards: artboardsRef.current.map(ab => ({
+        id: ab.id,
+        name: ab.name,
+        width: ab.width,
+        height: ab.height
+      }))
+    });
+    undoStack.current.push(currentState);
+
+    const nextState = redoStack.current.pop()!;
+    const { canvas: canvasData, artboards: abData } = JSON.parse(nextState);
+
+    canvas.loadFromJSON(canvasData).then(() => {
+      const objects = canvas.getObjects();
+      const restoredArtboards: Artboard[] = abData.map((d: any) => {
+        return {
+          ...d,
+          background: objects.find(o => (o as any).artboardId === d.id && (o as any).role === 'background') as fabric.Rect,
+          label: objects.find(o => (o as any).artboardId === d.id && (o as any).role === 'label') as fabric.FabricText,
+        };
+      });
+
+      artboardsRef.current = restoredArtboards;
+      setArtboards(restoredArtboards);
+      canvas.requestRenderAll();
+      isHandlingUndoRedo.current = false;
+    });
+  }, []);
 
   const initCanvas = useCallback((el: HTMLCanvasElement) => {
     // Prevent double init
@@ -182,6 +291,17 @@ export function WorkspaceProvider({
     // ---- PAN (space+drag OR middle-click drag) ----
     canvas.on("mouse:down", (opt) => {
       const e = opt.e as MouseEvent;
+      
+      const target = opt.target;
+      // Also check sub-targets if it's a group, or just direct target
+      const artboardId = target && (target as any).artboardId;
+      
+      if (artboardId) {
+        setSelectedArtboardId(artboardId);
+      } else {
+        setSelectedArtboardId(null);
+      }
+
       if (spacePressed.current || e.button === 1) {
         isPanning.current = true;
         lastPanPoint.current = { x: e.clientX, y: e.clientY };
@@ -210,25 +330,39 @@ export function WorkspaceProvider({
       }
     });
 
-    // ---- SPACE KEY for pan mode ----
-    const onKeyDown = (e: KeyboardEvent) => {
-      // Don't hijack spacebar if typing in an input/textarea
-      const target = e.target as HTMLElement;
-      if (
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable
-      ) {
-        return;
-      }
+    // ---- HISTORY & KEYBOARD ----
+    const checkIsBusy = () => {
+      const target = document.activeElement as HTMLElement;
+      const isTyping = 
+        target.tagName === "INPUT" || 
+        target.tagName === "TEXTAREA" || 
+        target.isContentEditable;
 
-      // Don't hijack spacebar if editing text on canvas
       const activeObj = canvas.getActiveObject();
-      if (activeObj && activeObj.type === "i-text" && (activeObj as fabric.IText).isEditing) {
-        return;
-      }
+      const isEditingText = activeObj && activeObj.type === "i-text" && (activeObj as fabric.IText).isEditing;
+      return isTyping || isEditingText;
+    };
 
-      if (e.code === "Space" && !e.repeat) {
+    // Save initial state
+    saveState();
+
+    const handleModified = () => saveState();
+    
+    canvas.on('object:modified', handleModified);
+    canvas.on('object:added', handleModified);
+    canvas.on('object:removed', handleModified);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (checkIsBusy()) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+        if (e.shiftKey) {
+          redo();
+        } else {
+          undo();
+        }
+        e.preventDefault();
+      } else if (e.code === "Space" && !e.repeat) {
         e.preventDefault();
         spacePressed.current = true;
         canvas.defaultCursor = "grab";
@@ -237,16 +371,18 @@ export function WorkspaceProvider({
         canvas.requestRenderAll();
       }
     };
-    const onKeyUp = (e: KeyboardEvent) => {
+
+    const handleKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") {
         spacePressed.current = false;
-        isPanning.current = false;
         canvas.defaultCursor = "default";
         canvas.selection = true;
+        canvas.requestRenderAll();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
+
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
 
     // ---- RESIZE ----
     const onResize = () => {
@@ -264,13 +400,16 @@ export function WorkspaceProvider({
     window.addEventListener("resize", onResize);
 
     cleanupFns.current = [
-      () => window.removeEventListener("keydown", onKeyDown),
-      () => window.removeEventListener("keyup", onKeyUp),
+      () => window.removeEventListener("keydown", handleKeyDown),
+      () => window.removeEventListener("keyup", handleKeyUp),
       () => window.removeEventListener("resize", onResize),
+      () => canvas.off('object:modified', handleModified),
+      () => canvas.off('object:added', handleModified),
+      () => canvas.off('object:removed', handleModified),
     ];
 
     return canvas;
-  }, [enforceArtboardClipping]);
+  }, [enforceArtboardClipping, saveState, undo, redo]);
 
   const addArtboard = useCallback(
     (name: string, width: number, height: number) => {
@@ -287,7 +426,9 @@ export function WorkspaceProvider({
       }
       const yOffset = 60;
 
-      // White artboard rectangle — add first so labels render on top
+      const artId = `ab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+      // White artboard rectangle
       const bg = new fabric.Rect({
         left: xOffset,
         top: yOffset,
@@ -307,45 +448,36 @@ export function WorkspaceProvider({
           offsetY: 6,
         }),
       });
+      (bg as any).artboardId = artId;
+      (bg as any).role = 'background';
       canvas.add(bg);
 
-      // Label above artboard — added after bg so it renders on top
-      const label = new fabric.FabricText(name, {
+      // Unified Label + Dimensions
+      const headerText = `${name}  •  ${width} × ${height}`;
+      const label = new fabric.FabricText(headerText, {
         left: xOffset,
-        top: yOffset - 20,
-        fontSize: 12,
-        fill: "#888888",
-        fontFamily: "Space Grotesk, sans-serif",
+        top: yOffset - 18,
+        fontSize: 11,
+        fill: "#a1a1aa", // Dim Zinc-400
+        fontFamily: "Inter, sans-serif",
         originX: "left",
         originY: "bottom",
         selectable: false,
-        evented: false,
+        evented: true, 
+        hoverCursor: "pointer"
       });
+      (label as any).artboardId = artId;
+      (label as any).role = 'label';
       canvas.add(label);
-
-      // Dimension text next to label
-      const dimText = new fabric.FabricText(`${width} × ${height}`, {
-        left: xOffset + (label.width || 60) + 6,
-        top: yOffset - 20,
-        fontSize: 9,
-        fill: "#555555",
-        fontFamily: "Space Grotesk, sans-serif",
-        originX: "left",
-        originY: "bottom",
-        selectable: false,
-        evented: false,
-      });
-      canvas.add(dimText);
       canvas.requestRenderAll();
 
       const artboard: Artboard = {
-        id: `ab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        id: artId,
         name,
         width,
         height,
         background: bg,
         label,
-        dimText,
       };
 
       artboardsRef.current = [...artboardsRef.current, artboard];
@@ -357,33 +489,117 @@ export function WorkspaceProvider({
     [refreshAllClips]
   );
 
-  const removeArtboard = useCallback(() => {
+  const addArtboardAt = useCallback(
+    (name: string, width: number, height: number, left: number, top: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      const artId = `ab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const displayW = width * DISPLAY_SCALE;
+      const displayH = height * DISPLAY_SCALE;
+
+      const bg = new fabric.Rect({
+        left,
+        top,
+        width: displayW,
+        height: displayH,
+        fill: "#ffffff",
+        rx: 3,
+        ry: 3,
+        originX: "left",
+        originY: "top",
+        selectable: false,
+        evented: false,
+        shadow: new fabric.Shadow({
+          color: "rgba(0,0,0,0.35)",
+          blur: 24,
+          offsetX: 0,
+          offsetY: 6,
+        }),
+      });
+      (bg as any).artboardId = artId;
+      (bg as any).role = 'background';
+      canvas.add(bg);
+
+      const headerText = `${name}  •  ${width} × ${height}`;
+      const label = new fabric.FabricText(headerText, {
+        left: left,
+        top: top - 18,
+        fontSize: 11,
+        fill: "#a1a1aa", // Dim Zinc-400
+        fontFamily: "Inter, sans-serif",
+        originX: "left",
+        originY: "bottom",
+        selectable: false,
+        evented: true, 
+        hoverCursor: "pointer"
+      });
+      (label as any).artboardId = artId;
+      (label as any).role = 'label';
+      canvas.add(label);
+      canvas.requestRenderAll();
+
+      const artboard: Artboard = {
+        id: artId,
+        name,
+        width,
+        height,
+        background: bg,
+        label,
+      };
+
+      artboardsRef.current = [...artboardsRef.current, artboard];
+      setArtboards([...artboardsRef.current]);
+      refreshAllClips();
+      saveState();
+    },
+    [refreshAllClips, saveState]
+  );
+
+  const removeArtboardById = useCallback((id: string) => {
     const canvas = canvasRef.current;
-    if (!canvas || artboardsRef.current.length === 0) return;
+    if (!canvas) return;
 
-    const last = artboardsRef.current[artboardsRef.current.length - 1];
-    canvas.remove(last.background);
-    canvas.remove(last.label);
-    canvas.remove(last.dimText);
+    const ab = artboardsRef.current.find(a => a.id === id);
+    if (!ab) return;
 
-    artboardsRef.current = artboardsRef.current.slice(0, -1);
+    canvas.remove(ab.background);
+    canvas.remove(ab.label);
+
+    artboardsRef.current = artboardsRef.current.filter(a => a.id !== id);
     setArtboards([...artboardsRef.current]);
-    
-    // Refresh all objects so they stop clipping to the removed area
+
     refreshAllClips();
     canvas.requestRenderAll();
   }, [refreshAllClips]);
+
+  const removeArtboard = useCallback(() => {
+    if (artboardsRef.current.length === 0) return;
+    const last = artboardsRef.current[artboardsRef.current.length - 1];
+    removeArtboardById(last.id);
+  }, [removeArtboardById]);
 
   const addText = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     
-    // Determine placement (center of the viewport)
-    const center = canvas.getVpCenter();
+    // Determine placement (Center of selected artboard, or first artboard, or fallback to viewport)
+    const activeArtboard = artboardsRef.current.find(a => a.id === selectedArtboardId) || artboardsRef.current[0];
+    let left, top;
+    
+    if (activeArtboard) {
+      const bg = activeArtboard.background;
+      left = bg.left! + (bg.getScaledWidth() / 2);
+      top = bg.top! + (bg.getScaledHeight() / 2);
+    } else {
+      const center = canvas.getVpCenter();
+      left = center.x;
+      top = center.y;
+    }
     
     const text = new fabric.IText("Double click to edit", {
-      left: center.x,
-      top: center.y,
+      left,
+      top,
       originX: "center",
       originY: "center",
       fontFamily: "Space Grotesk, sans-serif",
@@ -403,17 +619,28 @@ export function WorkspaceProvider({
     canvas.add(text);
     canvas.setActiveObject(text);
     canvas.requestRenderAll();
-  }, []);
+  }, [selectedArtboardId]);
 
   const addRect = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     
-    const center = canvas.getVpCenter();
+    const activeArtboard = artboardsRef.current.find(a => a.id === selectedArtboardId) || artboardsRef.current[0];
+    let left, top;
+    
+    if (activeArtboard) {
+      const bg = activeArtboard.background;
+      left = bg.left! + (bg.getScaledWidth() / 2);
+      top = bg.top! + (bg.getScaledHeight() / 2);
+    } else {
+      const center = canvas.getVpCenter();
+      left = center.x;
+      top = center.y;
+    }
     
     const rect = new fabric.Rect({
-      left: center.x,
-      top: center.y,
+      left,
+      top,
       originX: "center",
       originY: "center",
       width: 200,
@@ -434,17 +661,28 @@ export function WorkspaceProvider({
     canvas.add(rect);
     canvas.setActiveObject(rect);
     canvas.requestRenderAll();
-  }, []);
+  }, [selectedArtboardId]);
 
   const addCircle = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     
-    const center = canvas.getVpCenter();
+    const activeArtboard = artboardsRef.current.find(a => a.id === selectedArtboardId) || artboardsRef.current[0];
+    let left, top;
+    
+    if (activeArtboard) {
+      const bg = activeArtboard.background;
+      left = bg.left! + (bg.getScaledWidth() / 2);
+      top = bg.top! + (bg.getScaledHeight() / 2);
+    } else {
+      const center = canvas.getVpCenter();
+      left = center.x;
+      top = center.y;
+    }
     
     const circle = new fabric.Circle({
-      left: center.x,
-      top: center.y,
+      left,
+      top,
       originX: "center",
       originY: "center",
       radius: 100,
@@ -462,17 +700,29 @@ export function WorkspaceProvider({
     canvas.add(circle);
     canvas.setActiveObject(circle);
     canvas.requestRenderAll();
-  }, []);
+  }, [selectedArtboardId]);
 
   const addImage = useCallback((url: string) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     fabric.FabricImage.fromURL(url).then((img) => {
-      const center = canvas.getVpCenter();
+      const activeArtboard = artboardsRef.current.find(a => a.id === selectedArtboardId) || artboardsRef.current[0];
+      let left, top;
+      
+      if (activeArtboard) {
+        const bg = activeArtboard.background;
+        left = bg.left! + (bg.getScaledWidth() / 2);
+        top = bg.top! + (bg.getScaledHeight() / 2);
+      } else {
+        const center = canvas.getVpCenter();
+        left = center.x;
+        top = center.y;
+      }
+
       img.set({
-        left: center.x,
-        top: center.y,
+        left,
+        top,
         originX: "center",
         originY: "center",
         transparentCorners: false,
@@ -495,7 +745,7 @@ export function WorkspaceProvider({
       canvas.setActiveObject(img);
       canvas.requestRenderAll();
     });
-  }, []);
+  }, [selectedArtboardId]);
 
   const setZoom = useCallback((newZoom: number) => {
     const canvas = canvasRef.current;
@@ -536,7 +786,6 @@ export function WorkspaceProvider({
     // Hide UI elements (labels, dimensions)
     artboardsRef.current.forEach(ab => {
       ab.label.set("visible", false);
-      ab.dimText.set("visible", false);
     });
     
     // Force render to apply visibility changes
@@ -570,7 +819,6 @@ export function WorkspaceProvider({
     // 3. Restore UI
     artboardsRef.current.forEach(ab => {
       ab.label.set("visible", true);
-      ab.dimText.set("visible", true);
     });
     canvas.requestRenderAll();
   }, []);
@@ -588,11 +836,15 @@ export function WorkspaceProvider({
       value={{
         canvasRef,
         artboards,
+        selectedArtboardId,
+        setSelectedArtboardId,
         zoom,
         activeObject,
         initCanvas,
         addArtboard,
+        addArtboardAt,
         removeArtboard,
+        removeArtboardById,
         addText,
         addRect,
         addCircle,
@@ -600,6 +852,8 @@ export function WorkspaceProvider({
         exportArtboards,
         setZoom,
         fitToScreen,
+        undo,
+        redo,
         disposeCanvas,
       }}
     >

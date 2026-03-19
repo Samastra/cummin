@@ -5,12 +5,12 @@ import { Image as ImageIcon, SlidersHorizontal, Send, ChevronDown } from "lucide
 export default function AIPromptBar() {
   return (
     <div 
-      className="absolute bottom-10 z-20 w-[650px] -translate-x-1/2"
+      className="absolute bottom-10 z-10 w-[650px] -translate-x-1/2"
       style={{ left: 'calc(50% - 150px)' }} // Centers it taking the 300px right panel into account
     >
       <div className="flex flex-col gap-3 rounded-[20px] border border-white/[0.06] bg-[#0d0d0d]/95 p-3.5 shadow-[0_16px_40px_rgba(0,0,0,0.8)] backdrop-blur-3xl transition-all focus-within:border-white/[0.12]">
         <textarea
-          placeholder="Mix this image with another one attached..."
+          placeholder="What are we designing for cummin today?"
           className="w-full resize-none bg-transparent text-sm text-[#ececec] placeholder:text-muted-foreground outline-none"
           rows={1}
           autoFocus
@@ -19,7 +19,7 @@ export default function AIPromptBar() {
         <div className="flex items-center justify-between">
           <button className="flex items-center gap-2 rounded-xl bg-white/[0.04] px-3.5 py-2 text-xs font-medium text-[#ececec] transition-colors hover:bg-white/[0.08]">
             <ImageIcon className="h-4 w-4" />
-            Add Image
+            cummin
           </button>
           
           <div className="flex items-center gap-2">

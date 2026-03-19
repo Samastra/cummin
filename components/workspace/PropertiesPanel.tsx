@@ -13,11 +13,19 @@ import {
   AlignVerticalJustifyStart,
   AlignVerticalJustifyCenter,
   AlignVerticalJustifyEnd,
+  AlignHorizontalDistributeCenter,
+  AlignVerticalDistributeCenter,
   Eye,
   Droplet,
   Maximize,
   ChevronUp,
   ChevronDown,
+  Layout,
+  Layers,
+  Circle,
+  MoveRight,
+  Plus,
+  Trash2,
 } from "lucide-react";
 
 const SWATCHES = [
@@ -128,6 +136,147 @@ function SliderInput({
   );
 }
 
+// --- GRADIENT PICKER SUB-COMPONENT ---
+function GradientPicker({
+  state,
+  onChange,
+}: {
+  state: {
+    type: "linear" | "radial";
+    angle: number;
+    stops: { offset: number; color: string }[];
+    activeIndex: number;
+  };
+  onChange: (newState: any) => void;
+}) {
+  const stripRef = useRef<HTMLDivElement>(null);
+
+  const handleAddStop = (e: React.MouseEvent) => {
+    if (!stripRef.current) return;
+    const rect = stripRef.current.getBoundingClientRect();
+    const offset = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    
+    const newStops = [...state.stops, { offset, color: state.stops[state.activeIndex].color }]
+      .sort((a, b) => a.offset - b.offset);
+    
+    onChange({ ...state, stops: newStops, activeIndex: newStops.findIndex(s => s.offset === offset) });
+  };
+
+  const handleStopDrag = (index: number, e: React.MouseEvent | React.TouchEvent) => {
+    e.preventDefault();
+    const move = (moveEvent: any) => {
+      if (!stripRef.current) return;
+      const rect = stripRef.current.getBoundingClientRect();
+      const clientX = 'touches' in moveEvent ? moveEvent.touches[0].clientX : moveEvent.clientX;
+      const offset = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      
+      const newStops = [...state.stops];
+      newStops[index] = { ...newStops[index], offset };
+      onChange({ ...state, stops: newStops, activeIndex: index });
+    };
+
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      window.removeEventListener('touchmove', move);
+      window.removeEventListener('touchend', up);
+    };
+
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    window.addEventListener('touchmove', move, { passive: false });
+    window.addEventListener('touchend', up);
+  };
+
+  const handleRemoveStop = (index: number) => {
+    if (state.stops.length <= 2) return;
+    const newStops = state.stops.filter((_, i) => i !== index);
+    onChange({ ...state, stops: newStops, activeIndex: Math.max(0, index - 1) });
+  };
+
+  const cssGradient = `linear-gradient(90deg, ${state.stops
+    .map((s) => `${s.color} ${s.offset * 100}%`)
+    .join(", ")})`;
+
+  return (
+    <div className="flex flex-col gap-4 p-4 pt-1">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex rounded-lg bg-white/[0.04] p-1">
+          <button
+            onClick={() => onChange({ ...state, type: "linear" })}
+            className={`flex h-7 w-8 items-center justify-center rounded-md transition-colors ${
+              state.type === "linear" ? "bg-white/[0.08] text-white" : "text-muted-foreground hover:text-white"
+            }`}
+            title="Linear Gradient"
+          >
+            <MoveRight className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => onChange({ ...state, type: "radial" })}
+            className={`flex h-7 w-8 items-center justify-center rounded-md transition-colors ${
+              state.type === "radial" ? "bg-white/[0.08] text-white" : "text-muted-foreground hover:text-white"
+            }`}
+            title="Radial Gradient"
+          >
+            <Circle className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        
+        {state.type === "linear" && (
+          <div className="w-20">
+            <NumberInput
+              label="°"
+              value={state.angle}
+              onChange={(v) => onChange({ ...state, angle: v })}
+              disabled={false}
+              suffix=""
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="relative pt-4 pb-2">
+        <div 
+          ref={stripRef}
+          className="h-3 w-full rounded-full cursor-crosshair border border-white/[0.08] shadow-inner"
+          style={{ background: cssGradient }}
+          onClick={handleAddStop}
+        />
+        {state.stops.map((stop, i) => (
+          <div
+            key={i}
+            className={`absolute top-3.5 h-4 w-4 -translate-x-1/2 cursor-grab rounded-full border-2 bg-white shadow-md active:cursor-grabbing ${
+              state.activeIndex === i ? "border-primary z-10 scale-110" : "border-white/50"
+            }`}
+            style={{ left: `${stop.offset * 100}%` }}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              onChange({ ...state, activeIndex: i });
+              handleStopDrag(i, e);
+            }}
+          >
+             <div 
+                className="h-full w-full rounded-full border border-black/10" 
+                style={{ backgroundColor: stop.color }} 
+              />
+            {state.activeIndex === i && state.stops.length > 2 && (
+              <button
+                className="absolute -top-6 left-1/2 -translate-x-1/2 rounded bg-black/80 p-0.5 text-muted-foreground hover:text-white opacity-0 hover:opacity-100 transition-opacity"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleRemoveStop(i);
+                }}
+              >
+                <Trash2 className="h-2.5 w-2.5" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function PropertiesPanel() {
   const { activeObject, canvasRef, artboards } = useWorkspace();
   const [props, setProps] = useState({
@@ -144,13 +293,37 @@ export default function PropertiesPanel() {
     shadowBlur: 0,
     shadowOffsetX: 0,
     shadowOffsetY: 0,
+    cornerRadius: 0,
     fontFamily: "Space Grotesk, sans-serif",
     fontSize: 16,
     fontWeight: "normal",
     textAlign: "left",
   });
+  const [lastType, setLastType] = useState<string | null>(null);
 
-  const [showColorPicker, setShowColorPicker] = useState<{type: "fill"|"stroke"|"shadow", top?: number, bottom?: number, right: number} | false>(false);
+  // Gradient state
+  const [gradientState, setGradientState] = useState<{
+    type: "linear" | "radial";
+    angle: number;
+    stops: { offset: number; color: string }[];
+    activeIndex: number;
+  }>({
+    type: "linear",
+    angle: 0,
+    stops: [
+      { offset: 0, color: "#ffffff" },
+      { offset: 1, color: "#000000" },
+    ],
+    activeIndex: 0,
+  });
+
+  const [showColorPicker, setShowColorPicker] = useState<{
+    type: "fill" | "stroke" | "shadow";
+    mode: "solid" | "gradient";
+    top?: number;
+    bottom?: number;
+    right: number;
+  } | false>(false);
   const colorPickerRef = useRef<HTMLDivElement>(null);
 
   // Close color picker when clicking outside
@@ -183,6 +356,7 @@ export default function PropertiesPanel() {
         shadowBlur: (activeObject.shadow as fabric.Shadow)?.blur || 0,
         shadowOffsetX: (activeObject.shadow as fabric.Shadow)?.offsetX || 0,
         shadowOffsetY: (activeObject.shadow as fabric.Shadow)?.offsetY || 0,
+        cornerRadius: (activeObject as fabric.Rect).rx || 0,
         fontFamily:
           (activeObject as fabric.IText).fontFamily ||
           "Space Grotesk, sans-serif",
@@ -191,6 +365,19 @@ export default function PropertiesPanel() {
           ((activeObject as fabric.IText).fontWeight as string) || "normal",
         textAlign: (activeObject as fabric.IText).textAlign || "left",
       });
+      setLastType(activeObject.type || null);
+
+      // Sync gradient if exists
+      const fill = activeObject.fill;
+      if (fill && typeof fill === 'object' && 'type' in fill && (fill.type === 'linear' || fill.type === 'radial')) {
+        const grad = fill as any;
+        setGradientState({
+          type: grad.type as "linear" | "radial",
+          angle: 0, // Angle needs complex math to extract from coords, default to 0 for now
+          stops: grad.colorStops.map((s: any) => ({ offset: s.offset, color: s.color })),
+          activeIndex: 0,
+        });
+      }
     };
 
     updateState();
@@ -228,12 +415,58 @@ export default function PropertiesPanel() {
       if (key === "shadowOffsetY") newShadowOpts.offsetY = value;
       
       activeObject.set("shadow", new fabric.Shadow(newShadowOpts));
+    } else if (key === "cornerRadius") {
+      if (activeObject.type === 'rect') {
+        const val = Math.max(0, value);
+        activeObject.set({ rx: val, ry: val });
+      }
     } else {
       activeObject.set(key, value);
     }
 
     canvasRef.current.requestRenderAll();
     setProps((p) => ({ ...p, [key]: value }));
+  };
+
+  const applyGradient = (state: typeof gradientState) => {
+    if (!activeObject || !canvasRef.current || !showColorPicker) return;
+
+    const { type, stops } = state;
+    const isLinear = type === "linear";
+    
+    // Calculate coordinates based on object dimensions
+    const width = activeObject.getScaledWidth();
+    const height = activeObject.getScaledHeight();
+    
+    let coords: any = {};
+    if (isLinear) {
+      // Basic 0-360 angle to x1,y1,x2,y2
+      const angleRad = (state.angle * Math.PI) / 180;
+      coords = {
+        x1: (width / 2) * (1 - Math.cos(angleRad)),
+        y1: (height / 2) * (1 - Math.sin(angleRad)),
+        x2: (width / 2) * (1 + Math.cos(angleRad)),
+        y2: (height / 2) * (1 + Math.sin(angleRad)),
+      };
+    } else {
+      coords = {
+        r1: 0,
+        r2: Math.max(width, height) / 2,
+        x1: width / 2,
+        y1: height / 2,
+        x2: width / 2,
+        y2: height / 2,
+      };
+    }
+
+    const gradient = new fabric.Gradient({
+      type,
+      coords,
+      colorStops: stops.map(s => ({ offset: s.offset, color: s.color })),
+    });
+
+    activeObject.set(showColorPicker.type as any, gradient);
+    canvasRef.current.requestRenderAll();
   };
 
   const handleGeometryChange = (
@@ -262,11 +495,65 @@ export default function PropertiesPanel() {
     else if (key === "angle") setProps(p => ({ ...p, rotation: safeValue }));
   };
 
-  const handleAlign = (type: "left" | "center" | "right" | "top" | "middle" | "bottom") => {
+  const handleAlign = (type: "left" | "center" | "right" | "top" | "middle" | "bottom" | "distH" | "distV") => {
     if (!activeObject || !canvasRef.current) return;
+    const canvas = canvasRef.current;
 
-    // Find parent artboard
-    let targetArtboard = null;
+    // Handle ActiveSelection (Multiple objects)
+    if (activeObject.type === 'activeSelection') {
+      const selection = activeObject as fabric.ActiveSelection;
+      const objects = selection.getObjects();
+      
+      if (type === 'distH' || type === 'distV') {
+        if (objects.length < 3) return; // Need at least 3 for distribution
+        
+        if (type === 'distH') {
+          // Sort objects by left position relative to selection center
+          const sorted = [...objects].sort((a, b) => a.left - b.left);
+          const totalWidth = sorted.reduce((sum, obj) => sum + obj.getScaledWidth(), 0);
+          const totalGap = selection.width - totalWidth;
+          const gap = totalGap / (objects.length - 1);
+          
+          let currentLeft = -selection.width / 2;
+          sorted.forEach(obj => {
+            obj.set({ left: currentLeft, originX: 'left' });
+            currentLeft += obj.getScaledWidth() + gap;
+          });
+        } else {
+          const sorted = [...objects].sort((a, b) => a.top - b.top);
+          const totalHeight = sorted.reduce((sum, obj) => sum + obj.getScaledHeight(), 0);
+          const totalGap = selection.height - totalHeight;
+          const gap = totalGap / (objects.length - 1);
+          
+          let currentTop = -selection.height / 2;
+          sorted.forEach(obj => {
+            obj.set({ top: currentTop, originY: 'top' });
+            currentTop += obj.getScaledHeight() + gap;
+          });
+        }
+      } else {
+        // Multi-align relative to selection bounds
+        objects.forEach(obj => {
+          const objW = obj.getScaledWidth();
+          const objH = obj.getScaledHeight();
+          
+          switch (type) {
+            case "left": obj.set({ left: -selection.width / 2, originX: 'left' }); break;
+            case "center": obj.set({ left: 0, originX: 'center' }); break;
+            case "right": obj.set({ left: selection.width / 2, originX: 'right' }); break;
+            case "top": obj.set({ top: -selection.height / 2, originY: 'top' }); break;
+            case "middle": obj.set({ top: 0, originY: 'center' }); break;
+            case "bottom": obj.set({ top: selection.height / 2, originY: 'bottom' }); break;
+          }
+        });
+      }
+      
+      canvas.requestRenderAll();
+      return;
+    }
+
+    // Single Object — Align to Artboard
+    let targetArea = null;
     const center = activeObject.getCenterPoint();
     
     for (const ab of artboards) {
@@ -277,59 +564,41 @@ export default function PropertiesPanel() {
       const b = t + ((bg.height ?? 0) * (bg.scaleY ?? 1));
 
       if (center.x >= l && center.x <= r && center.y >= t && center.y <= b) {
-        targetArtboard = { left: l, top: t, width: r - l, height: b - t };
+        targetArea = { left: l, top: t, width: r - l, height: b - t };
         break;
       }
     }
 
-    // Fallback to viewing area if no artboard
-    if (!targetArtboard) {
-      const vpt = canvasRef.current.viewportTransform;
+    if (!targetArea) {
+      const vpt = canvas.viewportTransform;
       if (!vpt) return;
-      targetArtboard = {
+      targetArea = {
         left: -vpt[4] / vpt[0],
         top: -vpt[5] / vpt[3],
-        width: canvasRef.current.width! / vpt[0],
-        height: canvasRef.current.height! / vpt[3],
+        width: canvas.width / vpt[0],
+        height: canvas.height / vpt[3],
       };
     }
 
     const objWidth = activeObject.getScaledWidth();
     const objHeight = activeObject.getScaledHeight();
     const bounds = activeObject.getBoundingRect();
-
-    // Fabric objects have their own origin. It's easiest to calculate the target bounding box left/top
-    // and then use setPositionByOrigin to place it.
     let newLeft = bounds.left;
     let newTop = bounds.top;
 
     switch (type) {
-      case "left":
-        newLeft = targetArtboard.left;
-        break;
-      case "center":
-        newLeft = targetArtboard.left + targetArtboard.width / 2 - objWidth / 2;
-        break;
-      case "right":
-        newLeft = targetArtboard.left + targetArtboard.width - objWidth;
-        break;
-      case "top":
-        newTop = targetArtboard.top;
-        break;
-      case "middle":
-        newTop = targetArtboard.top + targetArtboard.height / 2 - objHeight / 2;
-        break;
-      case "bottom":
-        newTop = targetArtboard.top + targetArtboard.height - objHeight;
-        break;
+      case "left": newLeft = targetArea.left; break;
+      case "center": newLeft = targetArea.left + targetArea.width / 2 - objWidth / 2; break;
+      case "right": newLeft = targetArea.left + targetArea.width - objWidth; break;
+      case "top": newTop = targetArea.top; break;
+      case "middle": newTop = targetArea.top + targetArea.height / 2 - objHeight / 2; break;
+      case "bottom": newTop = targetArea.top + targetArea.height - objHeight; break;
     }
 
-    // Set position safely accounts for the object's originX/originY
     activeObject.setPositionByOrigin(new fabric.Point(newLeft + objWidth/2, newTop + objHeight/2), 'center', 'center');
     activeObject.setCoords();
-    canvasRef.current.requestRenderAll();
+    canvas.requestRenderAll();
     
-    // Update local state
     setProps(p => ({
       ...p,
       x: Math.round(activeObject.left || 0),
@@ -346,9 +615,7 @@ export default function PropertiesPanel() {
   return (
     <>
     <div
-      className={`absolute right-6 top-20 bottom-6 z-20 flex w-[300px] flex-col rounded-xl border border-white/[0.04] bg-[#111111]/95 text-[#ececec] font-[family-name:var(--font-space-grotesk)] shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-2xl transition-opacity duration-300 ${
-        disabled && activeTab === 'design' ? "opacity-50" : "opacity-100"
-      }`}
+      className={`absolute right-3 top-3 bottom-3 z-20 flex w-[340px] flex-col rounded-xl border border-white/[0.04] bg-[#111111]/95 text-[#ececec] font-[family-name:var(--font-space-grotesk)] shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-2xl transition-opacity duration-300 opacity-100`}
     >
       {/* Tabbed Header */}
       <div className="flex h-12 shrink-0 items-center border-b border-white/[0.06] px-1">
@@ -377,7 +644,7 @@ export default function PropertiesPanel() {
       {activeTab === "layers" ? (
         <LayersPanel />
       ) : (
-      <div className={`flex-1 flex flex-col p-5 space-y-7 overflow-y-auto [&::-webkit-scrollbar]:hidden ${disabled ? "pointer-events-none" : ""}`}>
+      <div className={`flex-1 flex flex-col p-5 space-y-7 overflow-y-auto [&::-webkit-scrollbar]:hidden`}>
         {/* --- POSITION --- */}
         <div className="flex flex-col gap-3">
           <span className="text-xs font-semibold tracking-wide text-white">
@@ -392,17 +659,24 @@ export default function PropertiesPanel() {
               { icon: AlignVerticalJustifyStart, type: "top" },
               { icon: AlignVerticalJustifyCenter, type: "middle" },
               { icon: AlignVerticalJustifyEnd, type: "bottom" },
+              { icon: "divider", type: "" },
+              { icon: AlignHorizontalDistributeCenter, type: "distH" },
+              { icon: AlignVerticalDistributeCenter, type: "distV" },
             ].map((item, i) => {
               if (item.icon === "divider") {
                 return <div key={i} className="mx-1 my-1.5 w-px bg-white/[0.06]" />;
               }
               const IconComp = item.icon as React.ElementType;
+              const isDistBtn = item.type === 'distH' || item.type === 'distV';
+              const isSelection = activeObject?.type === 'activeSelection';
+              const distDisabled = isDistBtn && !isSelection;
+
               return (
                 <button
                   key={i}
-                  disabled={disabled}
+                  disabled={disabled || distDisabled}
                   onClick={() => handleAlign(item.type as any)}
-                  className="flex h-7 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
+                  className="flex h-7 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-20"
                 >
                   <IconComp className="h-3.5 w-3.5" />
                 </button>
@@ -460,7 +734,6 @@ export default function PropertiesPanel() {
 
         <div className="h-px bg-white/[0.06]" />
 
-        {/* --- APPEARANCE --- */}
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold tracking-wide text-white">
@@ -480,6 +753,26 @@ export default function PropertiesPanel() {
           </div>
         </div>
 
+        {(!disabled || lastType === 'rect') && (
+          <>
+            <div className="h-px bg-white/[0.06]" />
+            <div className="flex flex-col gap-3">
+              <span className="text-xs font-semibold tracking-wide text-white">
+                Corner Radius
+              </span>
+              <div className="flex">
+                <SliderInput
+                  value={props.cornerRadius}
+                  onChange={(v) => handleChange("cornerRadius", v)}
+                  disabled={disabled}
+                  max={200}
+                  suffix="px"
+                />
+              </div>
+            </div>
+          </>
+        )}
+
         <div className="h-px bg-white/[0.06]" />
 
         {/* --- FILL --- */}
@@ -492,17 +785,29 @@ export default function PropertiesPanel() {
               className={`h-7 w-7 shrink-0 rounded-md border border-white/[0.1] shadow-inner cursor-pointer transition-transform hover:scale-105 ${
                 disabled ? "opacity-20 cursor-default hover:scale-100" : ""
               }`}
-              style={{ backgroundColor: disabled ? "transparent" : props.fill }}
+              style={{ 
+                background: !disabled && props.fill && typeof props.fill === 'object' 
+                  ? `linear-gradient(90deg, ${(props.fill as any).colorStops.map((s: any) => `${s.color} ${s.offset * 100}%`).join(', ')})`
+                  : (disabled ? "transparent" : props.fill) 
+              }}
               onClick={(e) => {
                 if (disabled) return;
-                // Calculate position for the fixed popover
                 if (!showColorPicker) {
                   const rect = e.currentTarget.getBoundingClientRect();
                   const isBottomHalf = rect.top > window.innerHeight / 2;
-                  // Position relative to bottom if in lower half to prevent clipping
+                  
+                  // SAFETY: Ensure popover doesn't clip into the header (min top 80px)
+                  const safetyTop = Math.max(80, rect.top);
+
+                  const fill = activeObject.fill;
+                  const isGrad = fill && typeof fill === 'object' && 'type' in fill;
+
                   setShowColorPicker({ 
                     type: "fill",
-                    ...(isBottomHalf ? { bottom: window.innerHeight - rect.bottom } : { top: rect.top }),
+                    mode: isGrad ? "gradient" : "solid",
+                    ...(isBottomHalf 
+                        ? { bottom: Math.max(12, window.innerHeight - rect.bottom) } 
+                        : { top: safetyTop }),
                     right: window.innerWidth - rect.left + 12 
                   });
                 } else {
@@ -514,8 +819,10 @@ export default function PropertiesPanel() {
               <input
                 disabled={disabled}
                 type="text"
-                value={disabled ? "" : props.fill.toUpperCase()}
-                onChange={(e) => handleChange("fill", e.target.value)}
+                value={disabled ? "" : (typeof props.fill === 'string' ? props.fill.toUpperCase() : "GRADIENT")}
+                onChange={(e) => {
+                  if (typeof props.fill === 'string') handleChange("fill", e.target.value);
+                }}
                 className="w-full bg-transparent text-xs tracking-wider text-foreground outline-none disabled:opacity-50"
               />
             </div>
@@ -541,9 +848,17 @@ export default function PropertiesPanel() {
                 if (!showColorPicker || showColorPicker.type !== "stroke") {
                   const rect = e.currentTarget.getBoundingClientRect();
                   const isBottomHalf = rect.top > window.innerHeight / 2;
+                  
+                  const safetyTop = Math.max(80, rect.top);
+                  const stroke = activeObject.stroke;
+                  const isGrad = stroke && typeof stroke === 'object' && 'type' in stroke;
+
                   setShowColorPicker({ 
                     type: "stroke",
-                    ...(isBottomHalf ? { bottom: window.innerHeight - rect.bottom } : { top: rect.top }),
+                    mode: isGrad ? "gradient" : "solid",
+                    ...(isBottomHalf 
+                        ? { bottom: Math.max(12, window.innerHeight - rect.bottom) } 
+                        : { top: safetyTop }),
                     right: window.innerWidth - rect.left + 12 
                   });
                 } else {
@@ -598,9 +913,14 @@ export default function PropertiesPanel() {
                 if (!showColorPicker || showColorPicker.type !== "shadow") {
                   const rect = e.currentTarget.getBoundingClientRect();
                   const isBottomHalf = rect.top > window.innerHeight / 2;
+                  const safetyTop = Math.max(80, rect.top);
+                  
                   setShowColorPicker({ 
                     type: "shadow",
-                    ...(isBottomHalf ? { bottom: window.innerHeight - rect.bottom } : { top: rect.top }),
+                    mode: "solid",
+                    ...(isBottomHalf 
+                        ? { bottom: Math.max(12, window.innerHeight - rect.bottom) } 
+                        : { top: safetyTop }),
                     right: window.innerWidth - rect.left + 12 
                   });
                 } else {
@@ -643,7 +963,7 @@ export default function PropertiesPanel() {
         </div>
 
         {/* --- TEXT SPECIFIC (If Text) --- */}
-        {!disabled && isText && (
+        {(!disabled || lastType === 'i-text' || lastType === 'text') && (
           <>
             <div className="h-px bg-white/[0.06]" />
             <div className="flex flex-col gap-3">
@@ -727,17 +1047,65 @@ export default function PropertiesPanel() {
         ref={colorPickerRef}
         className="fixed z-[99999] overflow-hidden rounded-xl border border-white/[0.08] bg-[#1a1a1a] shadow-2xl animate-in fade-in zoom-in-95 duration-200"
         style={{ 
-          width: "220px",
+          width: "240px",
           ...(showColorPicker.top !== undefined ? { top: `${showColorPicker.top}px` } : {}),
           ...(showColorPicker.bottom !== undefined ? { bottom: `${showColorPicker.bottom}px` } : {}),
           right: `${showColorPicker.right}px`
         }}
       >
+        {/* Solid / Gradient Switcher */}
+        <div className="flex h-10 shrink-0 border-b border-white/[0.06] p-1">
+          <button
+            onClick={() => setShowColorPicker({ ...showColorPicker, mode: "solid" })}
+            className={`flex-1 flex items-center justify-center rounded-md text-[10px] font-bold uppercase tracking-wider transition-colors ${
+              showColorPicker.mode === "solid" ? "bg-white/[0.08] text-white" : "text-muted-foreground hover:text-white"
+            }`}
+          >
+            Solid
+          </button>
+          <button
+            disabled={showColorPicker.type === 'shadow'}
+            onClick={() => {
+              setShowColorPicker({ ...showColorPicker, mode: "gradient" });
+              applyGradient(gradientState);
+            }}
+            className={`flex-1 flex items-center justify-center rounded-md text-[10px] font-bold uppercase tracking-wider transition-colors disabled:opacity-20 ${
+              showColorPicker.mode === "gradient" ? "bg-white/[0.08] text-white" : "text-muted-foreground hover:text-white"
+            }`}
+          >
+            Gradient
+          </button>
+        </div>
+
+        {showColorPicker.mode === "gradient" && (
+          <GradientPicker
+            state={gradientState}
+            onChange={(newState) => {
+              setGradientState(newState);
+              applyGradient(newState);
+            }}
+          />
+        )}
+
         {/* React Colorful Hex Picker */}
         <div className="p-3 pb-0 custom-color-picker [&_.react-colorful__pointer]:w-4 [&_.react-colorful__pointer]:h-4 [&_.react-colorful]:w-full">
           <HexColorPicker
-            color={showColorPicker.type === "fill" ? props.fill : showColorPicker.type === "stroke" ? props.stroke : props.shadowColor}
-            onChange={(color) => handleChange(showColorPicker.type === "fill" ? "fill" : showColorPicker.type === "stroke" ? "stroke" : "shadowColor", color)}
+            color={
+              showColorPicker.mode === "gradient" 
+                ? gradientState.stops[gradientState.activeIndex].color
+                : showColorPicker.type === "fill" ? props.fill : showColorPicker.type === "stroke" ? props.stroke : props.shadowColor
+            }
+            onChange={(color) => {
+              if (showColorPicker.mode === "gradient") {
+                const newStops = [...gradientState.stops];
+                newStops[gradientState.activeIndex] = { ...newStops[gradientState.activeIndex], color };
+                const newState = { ...gradientState, stops: newStops };
+                setGradientState(newState);
+                applyGradient(newState);
+              } else {
+                handleChange(showColorPicker.type as any, color);
+              }
+            }}
             style={{ width: "100%", height: "140px" }}
           />
         </div>
@@ -753,21 +1121,22 @@ export default function PropertiesPanel() {
             {SWATCHES.map((swatch, idx) => (
               <button
                 key={idx}
-                onClick={() => handleChange(showColorPicker.type === "fill" ? "fill" : showColorPicker.type === "stroke" ? "stroke" : "shadowColor", swatch)}
+                onClick={() => {
+                  if (showColorPicker.mode === "gradient") {
+                    const newStops = [...gradientState.stops];
+                    newStops[gradientState.activeIndex] = { ...newStops[gradientState.activeIndex], color: swatch };
+                    const newState = { ...gradientState, stops: newStops };
+                    setGradientState(newState);
+                    applyGradient(newState);
+                  } else {
+                    handleChange(showColorPicker.type as any, swatch);
+                  }
+                }}
                 className="h-5 w-5 rounded-sm border border-white/10 shadow-sm transition-transform hover:scale-110 focus:outline-none focus:ring-1 focus:ring-white/50"
                 style={{ backgroundColor: swatch }}
                 title={swatch}
               />
             ))}
-            {/* Clear color button for stroke */}
-            {showColorPicker.type === "stroke" && (
-              <button
-                onClick={() => handleChange("stroke", "")}
-                className="h-5 w-5 rounded-sm border border-white/20 hover:border-white/50 transition-colors focus:outline-none relative flex items-center justify-center col-span-7 mt-1 text-[10px] text-muted-foreground hover:text-white"
-              >
-                Clear Stroke
-              </button>
-            )}
           </div>
         </div>
       </div>,
