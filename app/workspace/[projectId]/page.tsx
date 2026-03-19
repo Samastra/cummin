@@ -6,10 +6,10 @@ import {
   useWorkspace,
 } from "@/components/workspace/WorkspaceProvider";
 import Canvas from "@/components/workspace/Canvas";
-import ZoomControls from "@/components/workspace/ZoomControls";
 import Toolbar from "@/components/workspace/Toolbar";
 import PropertiesPanel from "@/components/workspace/PropertiesPanel";
-import { ArrowLeft } from "lucide-react";
+import AIPromptBar from "@/components/workspace/AIPromptBar";
+import { ArrowLeft, Download } from "lucide-react";
 import Link from "next/link";
 
 function WorkspaceContent() {
@@ -26,10 +26,8 @@ function WorkspaceContent() {
       if (canvasRef.current) {
         clearInterval(interval);
         hasCreatedArtboards.current = true;
-        // Create 3 iPhone 6.7" artboards
+        // Create 1 default artboard
         addArtboard("Screen 1", 1290, 2796);
-        addArtboard("Screen 2", 1290, 2796);
-        addArtboard("Screen 3", 1290, 2796);
       } else if (attempts > 50) {
         // Stop trying after 2.5 seconds to prevent infinite loop
         clearInterval(interval);
@@ -60,6 +58,20 @@ function WorkspaceContent() {
         </div>
       </div>
 
+      {/* Top right — Export */}
+      <div className="absolute top-6 right-6 z-20 font-[family-name:var(--font-space-grotesk)]">
+        <button 
+          onClick={async () => {
+            // @ts-ignore
+            if (window.exportArtboards) await window.exportArtboards();
+          }}
+          className="flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/20 transition-all hover:scale-105 active:scale-95"
+        >
+          <Download className="h-4 w-4" />
+          Export
+        </button>
+      </div>
+
       {/* Canvas fills entire space */}
       <Canvas />
 
@@ -69,8 +81,8 @@ function WorkspaceContent() {
       {/* Floating Properties Panel (Right) */}
       <PropertiesPanel />
 
-      {/* Zoom Controls */}
-      <ZoomControls />
+      {/* AI Prompt Bar (Bottom) */}
+      <AIPromptBar />
     </div>
   );
 }

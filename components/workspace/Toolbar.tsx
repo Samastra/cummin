@@ -1,11 +1,11 @@
 "use client";
 
 import { useRef } from "react";
-import { MousePointer2, Type, Square, Image as ImageIcon } from "lucide-react";
+import { MousePointer2, Type, Square, Circle, Image as ImageIcon, Plus, Minus } from "lucide-react";
 import { useWorkspace } from "./WorkspaceProvider";
 
 export default function Toolbar() {
-  const { addText, addRect, addImage, canvasRef } = useWorkspace();
+  const { addText, addRect, addCircle, addImage, addArtboard, removeArtboard, artboards, canvasRef } = useWorkspace();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -26,6 +26,11 @@ export default function Toolbar() {
     if (!canvas) return;
     canvas.defaultCursor = "default";
     canvas.isDrawingMode = false;
+  };
+
+  const handleAddArtboard = () => {
+    const nextNum = artboards.length + 1;
+    addArtboard(`Screen ${nextNum}`, 1290, 2796);
   };
 
   return (
@@ -57,11 +62,38 @@ export default function Toolbar() {
       </button>
 
       <button
+        onClick={addCircle}
+        className="group flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground"
+        title="Circle"
+      >
+        <Circle className="h-5 w-5 transition-transform group-hover:scale-110" />
+      </button>
+
+      <button
         onClick={() => fileInputRef.current?.click()}
         className="group flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground"
         title="Image"
       >
         <ImageIcon className="h-5 w-5 transition-transform group-hover:scale-110" />
+      </button>
+
+      <div className="mx-2 my-1 h-px bg-white/[0.06]" />
+
+      <button
+        onClick={handleAddArtboard}
+        className="group flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground"
+        title="Add Artboard"
+      >
+        <Plus className="h-5 w-5 transition-transform group-hover:scale-110" />
+      </button>
+
+      <button
+        onClick={removeArtboard}
+        className="group flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground disabled:opacity-30 disabled:cursor-not-allowed"
+        title="Remove Artboard"
+        disabled={artboards.length === 0}
+      >
+        <Minus className="h-5 w-5 transition-transform group-hover:scale-110" />
       </button>
 
       <input

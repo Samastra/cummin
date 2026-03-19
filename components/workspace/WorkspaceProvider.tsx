@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
   useCallback,
+  useEffect,
 } from "react";
 import * as fabric from "fabric";
 
@@ -16,6 +17,7 @@ interface Artboard {
   height: number;
   background: fabric.Rect;
   label: fabric.FabricText;
+  dimText: fabric.FabricText;
 }
 
 interface WorkspaceContextType {
@@ -24,9 +26,12 @@ interface WorkspaceContextType {
   zoom: number;
   initCanvas: (el: HTMLCanvasElement) => fabric.Canvas;
   addArtboard: (name: string, width: number, height: number) => void;
+  removeArtboard: () => void;
   addText: () => void;
   addRect: () => void;
+  addCircle: () => void;
   addImage: (url: string) => void;
+  exportArtboards: () => Promise<void>;
   activeObject: fabric.Object | null;
   setZoom: (zoom: number) => void;
   fitToScreen: () => void;
@@ -43,7 +48,7 @@ export function useWorkspace() {
 }
 
 const CANVAS_BG = "#1a1a1a";
-const ARTBOARD_GAP = 80;
+const ARTBOARD_GAP = 40;
 const DISPLAY_SCALE = 0.25;
 
 export function WorkspaceProvider({
@@ -61,6 +66,54 @@ export function WorkspaceProvider({
   const spacePressed = useRef(false);
   const cleanupFns = useRef<Array<() => void>>([]);
 
+  // ---- Artboard Clipping Isolation Engine ----
+  const enforceArtboardClipping = useCallback((obj: fabric.Object) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    if (
+      artboardsRef.current.some(
+        (ab) => ab.background === obj || ab.label === obj || ab.dimText === obj
+      )
+    ) return;
+
+    // Skip technical UI / non-design elements
+    if (!obj.selectable && !obj.evented) return;
+
+    if (artboardsRef.current.length === 0) {
+      obj.set({ clipPath: undefined });
+      return;
+    }
+
+    // Build an SVG path string that covers ALL artboard rects as a union
+    let pathStr = "";
+    for (const ab of artboardsRef.current) {
+      const bg = ab.background;
+      const l = bg.left ?? 0;
+      const t = bg.top ?? 0;
+      const w = (bg.width ?? 0) * (bg.scaleX ?? 1);
+      const h = (bg.height ?? 0) * (bg.scaleY ?? 1);
+      pathStr += `M ${l} ${t} L ${l + w} ${t} L ${l + w} ${t + h} L ${l} ${t + h} Z `;
+    }
+
+    const clipPath = new fabric.Path(pathStr, {
+      absolutePositioned: true,
+    });
+
+    obj.set({
+      clipPath,
+      objectCaching: false,
+      dirty: true,
+    });
+  }, []);
+
+  const refreshAllClips = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.getObjects().forEach((obj) => enforceArtboardClipping(obj));
+    canvas.requestRenderAll();
+  }, [enforceArtboardClipping]);
+
   const initCanvas = useCallback((el: HTMLCanvasElement) => {
     // Prevent double init
     if (canvasRef.current) {
@@ -70,16 +123,42 @@ export function WorkspaceProvider({
     const parent = el.parentElement!;
     const w = parent.clientWidth;
     const h = parent.clientHeight;
+    // ---- Global Fabric Styling Override ----
+    fabric.Object.prototype.set({
+      transparentCorners: false,
+      cornerColor: "#ffffff",
+      cornerStrokeColor: "#ea580c",
+      borderColor: "#ea580c",
+      cornerSize: 10,
+      padding: 0,
+      cornerStyle: "circle",
+      borderScaleFactor: 2,
+    });
 
     const canvas = new fabric.Canvas(el, {
       width: w,
       height: h,
       backgroundColor: CANVAS_BG,
       selection: true,
+      selectionColor: "rgba(234, 88, 12, 0.1)",
+      selectionBorderColor: "#ea580c",
       preserveObjectStacking: true,
     });
 
     canvasRef.current = canvas;
+
+    canvas.on("object:moving", (e) => {
+      if (e.target) {
+        enforceArtboardClipping(e.target);
+        canvas.requestRenderAll();
+      }
+    });
+    canvas.on("object:modified", (e) => {
+      if (e.target) enforceArtboardClipping(e.target);
+    });
+    canvas.on("object:added", (e) => {
+      if (e.target) enforceArtboardClipping(e.target);
+    });
 
     // ---- Selection Tracking ----
     const updateSelection = () => setActiveObject(canvas.getActiveObject() || null);
@@ -191,7 +270,7 @@ export function WorkspaceProvider({
     ];
 
     return canvas;
-  }, []);
+  }, [enforceArtboardClipping]);
 
   const addArtboard = useCallback(
     (name: string, width: number, height: number) => {
@@ -266,13 +345,34 @@ export function WorkspaceProvider({
         height,
         background: bg,
         label,
+        dimText,
       };
 
       artboardsRef.current = [...artboardsRef.current, artboard];
       setArtboards([...artboardsRef.current]);
+
+      // Refresh all objects so they recognize the new artboard area
+      refreshAllClips();
     },
-    []
+    [refreshAllClips]
   );
+
+  const removeArtboard = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || artboardsRef.current.length === 0) return;
+
+    const last = artboardsRef.current[artboardsRef.current.length - 1];
+    canvas.remove(last.background);
+    canvas.remove(last.label);
+    canvas.remove(last.dimText);
+
+    artboardsRef.current = artboardsRef.current.slice(0, -1);
+    setArtboards([...artboardsRef.current]);
+    
+    // Refresh all objects so they stop clipping to the removed area
+    refreshAllClips();
+    canvas.requestRenderAll();
+  }, [refreshAllClips]);
 
   const addText = useCallback(() => {
     const canvas = canvasRef.current;
@@ -290,6 +390,14 @@ export function WorkspaceProvider({
       fontSize: 48,
       fill: "#000000",
       editable: true,
+      transparentCorners: false,
+      cornerColor: "#ffffff",
+      cornerStrokeColor: "#ea580c",
+      borderColor: "#ea580c",
+      cornerSize: 10,
+      padding: 0,
+      cornerStyle: "circle",
+      borderScaleFactor: 2,
     });
     
     canvas.add(text);
@@ -310,13 +418,49 @@ export function WorkspaceProvider({
       originY: "center",
       width: 200,
       height: 200,
-      fill: "#e6e6e6",
+      fill: "#e5e5e5",
       rx: 16,
       ry: 16,
+      transparentCorners: false,
+      cornerColor: "#ffffff",
+      cornerStrokeColor: "#ea580c",
+      borderColor: "#ea580c",
+      cornerSize: 10,
+      padding: 0,
+      cornerStyle: "circle",
+      borderScaleFactor: 2,
     });
     
     canvas.add(rect);
     canvas.setActiveObject(rect);
+    canvas.requestRenderAll();
+  }, []);
+
+  const addCircle = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    
+    const center = canvas.getVpCenter();
+    
+    const circle = new fabric.Circle({
+      left: center.x,
+      top: center.y,
+      originX: "center",
+      originY: "center",
+      radius: 100,
+      fill: "#e5e5e5",
+      transparentCorners: false,
+      cornerColor: "#ffffff",
+      cornerStrokeColor: "#ea580c",
+      borderColor: "#ea580c",
+      cornerSize: 10,
+      padding: 0,
+      cornerStyle: "circle",
+      borderScaleFactor: 2,
+    });
+    
+    canvas.add(circle);
+    canvas.setActiveObject(circle);
     canvas.requestRenderAll();
   }, []);
 
@@ -331,11 +475,22 @@ export function WorkspaceProvider({
         top: center.y,
         originX: "center",
         originY: "center",
+        transparentCorners: false,
+        cornerColor: "#ffffff",
+        cornerStrokeColor: "#ea580c",
+        borderColor: "#ea580c",
+        cornerSize: 10,
+        padding: 0,
+        cornerStyle: "circle",
+        borderScaleFactor: 2,
       });
-      // Scale down if too big
-      if (img.width! > 800) {
-        img.scaleToWidth(800);
+
+      // Scale down if too large
+      const maxW = 400;
+      if (img.width! > maxW) {
+        img.scaleToWidth(maxW);
       }
+
       canvas.add(img);
       canvas.setActiveObject(img);
       canvas.requestRenderAll();
@@ -371,6 +526,63 @@ export function WorkspaceProvider({
     setArtboards([]);
   }, []);
 
+  const exportArtboards = useCallback(async () => {
+    const canvas = canvasRef.current;
+    if (!canvas || artboardsRef.current.length === 0) return;
+
+    // 1. Prepare for export
+    canvas.discardActiveObject(); // ensure no handles
+    
+    // Hide UI elements (labels, dimensions)
+    artboardsRef.current.forEach(ab => {
+      ab.label.set("visible", false);
+      ab.dimText.set("visible", false);
+    });
+    
+    // Force render to apply visibility changes
+    canvas.requestRenderAll();
+
+    // 2. Export each artboard
+    for (const ab of artboardsRef.current) {
+      const bg = ab.background;
+      
+      const dataUrl = canvas.toDataURL({
+        format: "png",
+        multiplier: 1,
+        left: bg.left!,
+        top: bg.top!,
+        width: bg.width! * bg.scaleX!,
+        height: bg.height! * bg.scaleY!,
+      });
+
+      // Trigger download
+      const link = document.createElement("a");
+      link.download = `${ab.name.toLowerCase().replace(/\s+/g, '-')}.png`;
+      link.href = dataUrl;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      // Brief pause to not crash the browser with multiple huge dataURLs at once
+      await new Promise(r => setTimeout(r, 200));
+    }
+
+    // 3. Restore UI
+    artboardsRef.current.forEach(ab => {
+      ab.label.set("visible", true);
+      ab.dimText.set("visible", true);
+    });
+    canvas.requestRenderAll();
+  }, []);
+
+  // Expose to window for the top bar to access easily layout-wise
+  useEffect(() => {
+    (window as any).exportArtboards = exportArtboards;
+    return () => {
+      delete (window as any).exportArtboards;
+    };
+  }, [exportArtboards]);
+
   return (
     <WorkspaceContext.Provider
       value={{
@@ -380,9 +592,12 @@ export function WorkspaceProvider({
         activeObject,
         initCanvas,
         addArtboard,
+        removeArtboard,
         addText,
         addRect,
+        addCircle,
         addImage,
+        exportArtboards,
         setZoom,
         fitToScreen,
         disposeCanvas,
