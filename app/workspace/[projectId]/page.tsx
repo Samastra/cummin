@@ -24,20 +24,29 @@ function WorkspaceContent() {
     // Wait for canvas to be ready
     const interval = setInterval(() => {
       attempts++;
+      // @ts-ignore - access the ref directly to avoid stale state in interval
+      const currentArtboards = canvasRef.current && (window as any).artboardsCount;
+      
       if (canvasRef.current) {
         clearInterval(interval);
         hasCreatedArtboards.current = true;
-        // Create 1 default artboard
-        addArtboard("Screen 1", 1290, 2796);
+        
+        // Only add default if none exist (robust against re-mounts)
+        // We'll rely on the Provider's internal state to decide.
+        // For simplicity, we can check if the canvas is empty of artboards.
+        const objects = canvasRef.current.getObjects();
+        const hasArtboards = objects.some(o => (o as any).artboardId);
+        
+        if (!hasArtboards) {
+          addArtboard("Screen 1", 1290, 2796);
+        }
       } else if (attempts > 50) {
-        // Stop trying after 2.5 seconds to prevent infinite loop
         clearInterval(interval);
       }
     }, 50);
 
     return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [addArtboard, canvasRef]);
 
   return (
     <div className="relative h-full w-full">

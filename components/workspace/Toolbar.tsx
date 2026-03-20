@@ -1,14 +1,17 @@
 "use client";
 
-import { MousePointer2, Type, Square, Circle, Image as ImageIcon, Layout } from "lucide-react";
+import { MousePointer2, Type, Square, Circle, Image as ImageIcon, Layout, Smartphone } from "lucide-react";
 import { useWorkspace } from "./WorkspaceProvider";
 import { useState, useRef } from "react";
 import PresetsMenu from "./PresetsMenu";
+import MockupsPanel from "./MockupsPanel";
 
 export default function Toolbar() {
   const { addText, addRect, addCircle, addImage, addArtboard, removeArtboard, artboards, canvasRef } = useWorkspace();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showPresets, setShowPresets] = useState(false);
+  const [showMockups, setShowMockups] = useState(false);
+  console.log("Toolbar Rendered: showMockups =", showMockups);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -44,6 +47,25 @@ export default function Toolbar() {
         <MousePointer2 className="h-5 w-5" />
       </button>
 
+      <button
+        onClick={() => {
+          setShowMockups(!showMockups);
+          setShowPresets(false);
+        }}
+        className={`group flex h-10 w-10 flex-col items-center justify-center rounded-xl transition-colors ${
+          showMockups 
+            ? "bg-primary text-white" 
+            : "text-muted-foreground hover:bg-white/[0.08] hover:text-foreground border border-primary/20"
+        }`}
+        title="Mockups"
+        id="mockup-tool-button"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect width="14" height="20" x="5" y="2" rx="2" ry="2"/>
+          <path d="M12 18h.01"/>
+        </svg>
+      </button>
+
       <div className="mx-2 my-1 h-px bg-white/[0.06]" />
 
       <button
@@ -53,6 +75,7 @@ export default function Toolbar() {
       >
         <Type className="h-5 w-5 transition-transform group-hover:scale-110" />
       </button>
+
 
       <button
         onClick={addRect}
@@ -80,8 +103,12 @@ export default function Toolbar() {
 
       <div className="mx-2 my-1 h-px bg-white/[0.06]" />
 
+
       <button
-        onClick={handleAddArtboard}
+        onClick={() => {
+          setShowPresets(!showPresets);
+          setShowMockups(false);
+        }}
         className={`group flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
           showPresets 
             ? "bg-primary text-white" 
@@ -94,6 +121,10 @@ export default function Toolbar() {
 
       {showPresets && (
         <PresetsMenu onClose={() => setShowPresets(false)} />
+      )}
+
+      {showMockups && (
+        <MockupsPanel onClose={() => setShowMockups(false)} />
       )}
 
       <input

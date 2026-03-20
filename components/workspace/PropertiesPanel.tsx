@@ -2,7 +2,11 @@
 
 import { useEffect, useState, useRef } from "react";
 import { createPortal } from "react-dom";
-import { useWorkspace } from "./WorkspaceProvider";
+import {
+  useWorkspace,
+  DISPLAY_SCALE,
+} from "./WorkspaceProvider";
+import { ARTBOARD_PRESETS, PRESET_CATEGORIES, getPresetsByCategory } from "@/lib/artboard-presets";
 import * as fabric from "fabric";
 import LayersPanel from "./LayersPanel";
 import { HexColorPicker } from "react-colorful";
@@ -15,17 +19,20 @@ import {
   AlignVerticalJustifyEnd,
   AlignHorizontalDistributeCenter,
   AlignVerticalDistributeCenter,
+  ChevronDown,
+  ChevronUp,
+  X,
+  Plus,
   Eye,
   Droplet,
   Maximize,
-  ChevronUp,
-  ChevronDown,
-  Layout,
+  Layout as LayoutIcon,
   Layers,
-  Circle,
-  MoveRight,
-  Plus,
   Trash2,
+  Copy,
+  MoveRight,
+  Circle,
+  Image as ImageIcon,
 } from "lucide-react";
 
 const SWATCHES = [
@@ -278,7 +285,20 @@ function GradientPicker({
 }
 
 export default function PropertiesPanel() {
-  const { activeObject, canvasRef, artboards } = useWorkspace();
+  const { 
+    activeObject, 
+    artboards, 
+    canvasRef, 
+    selectedArtboardId, 
+    setSelectedArtboardId,
+    updateArtboard,
+    replaceMockupContent
+  } = useWorkspace();
+
+  const activeArtboard = selectedArtboardId 
+    ? artboards.find(a => a.id === selectedArtboardId) 
+    : null;
+
   const [props, setProps] = useState({
     x: 0,
     y: 0,
@@ -290,9 +310,9 @@ export default function PropertiesPanel() {
     stroke: "",
     strokeWidth: 0,
     shadowColor: "#000000",
-    shadowBlur: 0,
+    shadowBlur: 10,
     shadowOffsetX: 0,
-    shadowOffsetY: 0,
+    shadowOffsetY: 4,
     cornerRadius: 0,
     fontFamily: "Space Grotesk, sans-serif",
     fontSize: 16,
@@ -300,6 +320,17 @@ export default function PropertiesPanel() {
     textAlign: "left",
   });
   const [lastType, setLastType] = useState<string | null>(null);
+  const [showColorPicker, setShowColorPicker] = useState<{
+    type: "fill" | "stroke" | "shadow" | "frame-bg";
+    mode: "solid" | "gradient";
+    top?: number;
+    bottom?: number;
+    right: number;
+  } | false>(false);
+  const colorPickerRef = useRef<HTMLDivElement>(null);
+  const [showPresetPicker, setShowPresetPicker] = useState<any>(false);
+  const presetPickerRef = useRef<HTMLDivElement>(null);
+  const mockupFileInputRef = useRef<HTMLInputElement>(null);
 
   // Gradient state
   const [gradientState, setGradientState] = useState<{
@@ -317,22 +348,19 @@ export default function PropertiesPanel() {
     activeIndex: 0,
   });
 
-  const [showColorPicker, setShowColorPicker] = useState<{
-    type: "fill" | "stroke" | "shadow";
-    mode: "solid" | "gradient";
-    top?: number;
-    bottom?: number;
-    right: number;
-  } | false>(false);
-  const colorPickerRef = useRef<HTMLDivElement>(null);
+  const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"design" | "layers" | "assets">("design");
 
   // Close color picker when clicking outside
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
+    const handleClickOutside = (event: MouseEvent) => {
       if (colorPickerRef.current && !colorPickerRef.current.contains(event.target as Node)) {
         setShowColorPicker(false);
       }
-    }
+      if (presetPickerRef.current && !presetPickerRef.current.contains(event.target as Node)) {
+        setShowPresetPicker(false);
+      }
+    };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
@@ -380,15 +408,33 @@ export default function PropertiesPanel() {
       }
     };
 
+    const scaleBake = () => {
+      if (!activeObject || activeObject.type !== "rect") return;
+      const rect = activeObject as fabric.Rect;
+      const scaleX = rect.scaleX || 1;
+      const scaleY = rect.scaleY || 1;
+      
+      if (scaleX === 1 && scaleY === 1) return;
+
+      rect.set({
+        width: rect.width * scaleX,
+        height: rect.height * scaleY,
+        scaleX: 1,
+        scaleY: 1
+      });
+      rect.setCoords();
+      updateState();
+    };
+
     updateState();
     activeObject.on("modified", updateState);
-    activeObject.on("scaling", updateState);
+    activeObject.on("scaling", scaleBake);
     activeObject.on("moving", updateState);
     activeObject.on("rotating", updateState);
 
     return () => {
       activeObject.off("modified", updateState);
-      activeObject.off("scaling", updateState);
+      activeObject.off("scaling", scaleBake);
       activeObject.off("moving", updateState);
       activeObject.off("rotating", updateState);
     };
@@ -610,8 +656,6 @@ export default function PropertiesPanel() {
     activeObject?.type === "i-text" || activeObject?.type === "text";
   const disabled = !activeObject;
 
-  const [activeTab, setActiveTab] = useState<"design" | "layers">("design");
-
   return (
     <>
     <div
@@ -639,12 +683,61 @@ export default function PropertiesPanel() {
         >
           Layers
         </button>
+        <button
+          onClick={() => setActiveTab("assets")}
+          className={`flex-1 flex items-center justify-center h-full text-xs font-semibold tracking-wide transition-colors ${
+            activeTab === "assets"
+              ? "text-white border-b-2 border-primary"
+              : "text-muted-foreground hover:text-white"
+          }`}
+        >
+          Assets
+        </button>
       </div>
 
       {activeTab === "layers" ? (
         <LayersPanel />
+      ) : activeTab === "assets" ? (
+        <AssetsPanel />
       ) : (
       <div className={`flex-1 flex flex-col p-5 space-y-7 overflow-y-auto [&::-webkit-scrollbar]:hidden`}>
+        {/* --- MOCKUP CONTENT (NEW) --- */}
+        {(activeObject && ((activeObject as any).role === "mockup-screen" || (activeObject as any).role === "mockup-group")) && (
+          <>
+            <div className="flex flex-col gap-3">
+              <span className="text-xs font-semibold tracking-wide text-white">
+                Mockup Content
+              </span>
+              <div className="flex flex-col gap-3">
+                <button
+                  onClick={() => mockupFileInputRef.current?.click()}
+                  className="w-full flex items-center justify-center gap-2 rounded-lg bg-primary py-2.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                >
+                  <ImageIcon className="h-4 w-4" />
+                  Replace Screenshot
+                </button>
+                <p className="text-[10px] text-muted-foreground text-center">
+                  Upload an image to fill the device screen area.
+                </p>
+              </div>
+              <input
+                type="file"
+                ref={mockupFileInputRef}
+                className="hidden"
+                accept="image/*"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    const url = URL.createObjectURL(file);
+                    replaceMockupContent(url);
+                  }
+                }}
+              />
+            </div>
+            <div className="h-px bg-white/[0.06]" />
+          </>
+        )}
+
         {/* --- POSITION --- */}
         <div className="flex flex-col gap-3">
           <span className="text-xs font-semibold tracking-wide text-white">
@@ -734,10 +827,78 @@ export default function PropertiesPanel() {
 
         <div className="h-px bg-white/[0.06]" />
 
+        {/* --- TEXT SPECIFIC --- */}
+        {(!disabled || lastType === 'i-text' || lastType === 'text') && (
+          <>
+            <div className="flex flex-col gap-3">
+              <span className="text-xs font-semibold tracking-wide text-white">
+                Text
+              </span>
+              <div className="flex flex-col gap-2">
+                <div className="flex h-9 items-center rounded-lg border border-transparent bg-white/[0.04] px-1 transition-colors focus-within:border-white/[0.1] hover:bg-white/[0.06]">
+                  <select
+                    value={props.fontFamily}
+                    onChange={(e) => handleChange("fontFamily", e.target.value)}
+                    className="w-full appearance-none bg-transparent px-2 text-xs text-foreground outline-none cursor-pointer font-medium"
+                  >
+                    <option value="Space Grotesk, sans-serif">Space Grotesk</option>
+                    <option value="Inter, sans-serif">Inter</option>
+                    <option value="Arial, sans-serif">Arial</option>
+                  </select>
+                </div>
+
+                <div className="flex gap-2">
+                  <div className="flex h-9 flex-1 items-center rounded-lg border border-transparent bg-white/[0.04] px-1 transition-colors focus-within:border-white/[0.1] hover:bg-white/[0.06]">
+                    <select
+                      value={props.fontWeight}
+                      onChange={(e) => handleChange("fontWeight", e.target.value)}
+                      className="w-full appearance-none bg-transparent px-2 text-xs text-foreground outline-none cursor-pointer"
+                    >
+                      <option value="normal">Regular</option>
+                      <option value="bold">Bold</option>
+                      <option value="900">Black</option>
+                    </select>
+                  </div>
+
+                  <div className="w-24">
+                    <NumberInput
+                      label=""
+                      value={props.fontSize}
+                      onChange={(v) => handleChange("fontSize", v)}
+                      disabled={disabled}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex rounded-lg bg-white/[0.04] p-1 mt-1">
+                  {["left", "center", "right", "justify"].map((align) => (
+                    <button
+                      key={align}
+                      onClick={() => handleChange("textAlign", align)}
+                      className={`flex h-7 flex-1 items-center justify-center rounded-md transition-colors ${
+                        props.textAlign === align
+                          ? "bg-white/[0.08] text-white shadow-sm"
+                          : "text-muted-foreground hover:bg-white/[0.06] hover:text-white"
+                      }`}
+                      title={`Align ${align}`}
+                    >
+                      <span className="text-[10px] uppercase font-bold tracking-tighter">
+                        {align[0]}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="h-px bg-white/[0.06]" />
+          </>
+        )}
+
+        {/* --- OPACITY (Renamed from Appearance) --- */}
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold tracking-wide text-white">
-              Appearance
+              Opacity
             </span>
             <div className="flex gap-2.5 text-muted-foreground">
               <Eye className="h-3.5 w-3.5" />
@@ -795,10 +956,7 @@ export default function PropertiesPanel() {
                 if (!showColorPicker) {
                   const rect = e.currentTarget.getBoundingClientRect();
                   const isBottomHalf = rect.top > window.innerHeight / 2;
-                  
-                  // SAFETY: Ensure popover doesn't clip into the header (min top 80px)
                   const safetyTop = Math.max(80, rect.top);
-
                   const fill = activeObject.fill;
                   const isGrad = fill && typeof fill === 'object' && 'type' in fill;
 
@@ -832,209 +990,234 @@ export default function PropertiesPanel() {
 
         <div className="h-px bg-white/[0.06]" />
 
-        {/* --- STROKE --- */}
-        <div className="flex flex-col gap-3 relative">
-          <span className="text-xs font-semibold tracking-wide text-white">
-            Stroke
-          </span>
-          <div className="flex items-center gap-3">
-            <div
-              className={`h-7 w-7 shrink-0 rounded-md border border-white/[0.1] shadow-inner cursor-pointer transition-transform hover:scale-105 overflow-hidden relative ${
-                disabled ? "opacity-20 cursor-default hover:scale-100" : ""
-              }`}
-              style={{ backgroundColor: disabled ? "transparent" : (props.stroke || "transparent") }}
-              onClick={(e) => {
-                if (disabled) return;
-                if (!showColorPicker || showColorPicker.type !== "stroke") {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const isBottomHalf = rect.top > window.innerHeight / 2;
-                  
-                  const safetyTop = Math.max(80, rect.top);
-                  const stroke = activeObject.stroke;
-                  const isGrad = stroke && typeof stroke === 'object' && 'type' in stroke;
+        {/* --- ADVANCED (Stroke & Effects) --- */}
+        <div className="flex flex-col gap-4">
+          <button 
+            onClick={() => setIsAdvancedOpen(!isAdvancedOpen)}
+            className="flex items-center justify-between group transition-colors hover:text-white"
+          >
+            <span className="text-xs font-semibold tracking-wide text-white group-hover:text-white transition-colors">
+              Advanced
+            </span>
+            {isAdvancedOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
 
-                  setShowColorPicker({ 
-                    type: "stroke",
-                    mode: isGrad ? "gradient" : "solid",
-                    ...(isBottomHalf 
-                        ? { bottom: Math.max(12, window.innerHeight - rect.bottom) } 
-                        : { top: safetyTop }),
-                    right: window.innerWidth - rect.left + 12 
-                  });
-                } else {
-                  setShowColorPicker(false);
-                }
-              }}
-            >
-              {!props.stroke && (
-                <div className="absolute inset-0 m-auto h-[1px] w-[140%] -rotate-45 bg-white/20" />
-              )}
+          {isAdvancedOpen && (
+            <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-top-1 duration-200">
+              {/* --- STROKE --- */}
+              <div className="flex flex-col gap-3 relative">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground">
+                  Stroke
+                </span>
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`h-7 w-7 shrink-0 rounded-md border border-white/[0.1] shadow-inner cursor-pointer transition-transform hover:scale-105 overflow-hidden relative ${
+                      disabled ? "opacity-20 cursor-default hover:scale-100" : ""
+                    }`}
+                    style={{ backgroundColor: disabled ? "transparent" : (props.stroke || "transparent") }}
+                    onClick={(e) => {
+                      if (disabled) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const isBottomHalf = rect.top > window.innerHeight / 2;
+                      const safetyTop = Math.max(80, rect.top);
+                      const stroke = activeObject.stroke;
+                      const isGrad = stroke && typeof stroke === 'object' && 'type' in stroke;
+
+                      setShowColorPicker({ 
+                        type: "stroke",
+                        mode: isGrad ? "gradient" : "solid",
+                        ...(isBottomHalf 
+                            ? { bottom: Math.max(12, window.innerHeight - rect.bottom) } 
+                            : { top: safetyTop }),
+                        right: window.innerWidth - rect.left + 12 
+                      });
+                    }}
+                  >
+                    {!props.stroke && (
+                      <div className="absolute inset-0 m-auto h-[1px] w-[140%] -rotate-45 bg-white/20" />
+                    )}
+                  </div>
+                  <div className="flex h-9 flex-1 items-center rounded-lg border border-transparent bg-white/[0.04] px-3 transition-colors focus-within:border-white/[0.1] hover:bg-white/[0.06]">
+                    <input
+                      disabled={disabled}
+                      type="text"
+                      placeholder="None"
+                      value={disabled ? "" : props.stroke?.toUpperCase() || ""}
+                      onChange={(e) => handleChange("stroke", e.target.value)}
+                      className="w-full bg-transparent text-xs tracking-wider text-foreground outline-none disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+                <div className="flex gap-2 items-center mt-1">
+                  <div className="w-8 shrink-0 flex items-center justify-center rounded-lg border border-transparent bg-white/[0.04] h-7">
+                    <span className="text-[10px] uppercase text-muted-foreground w-full text-center">W</span>
+                  </div>
+                  <SliderInput
+                    value={props.strokeWidth}
+                    onChange={(v) => handleChange("strokeWidth", v)}
+                    disabled={disabled || !props.stroke}
+                    max={50}
+                    suffix="px"
+                  />
+                </div>
+              </div>
+
+              {/* --- EFFECTS --- */}
+              <div className="flex flex-col gap-3 relative">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground">
+                  Effects
+                </span>
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`h-7 w-7 shrink-0 rounded-md border border-white/[0.1] shadow-inner cursor-pointer transition-transform hover:scale-105 relative ${
+                      disabled ? "opacity-20 cursor-default hover:scale-100" : ""
+                    }`}
+                    style={{ backgroundColor: disabled ? "transparent" : props.shadowColor }}
+                    onClick={(e) => {
+                      if (disabled) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const isBottomHalf = rect.top > window.innerHeight / 2;
+                      const safetyTop = Math.max(80, rect.top);
+                      setShowColorPicker({ 
+                        type: "shadow", mode: "solid",
+                        ...(isBottomHalf ? { bottom: Math.max(12, window.innerHeight - rect.bottom) } : { top: safetyTop }),
+                        right: window.innerWidth - rect.left + 12 
+                      });
+                    }}
+                  />
+                  <div className="flex-1">
+                    <span className="text-xs font-medium text-muted-foreground">Drop Shadow</span>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-2 mt-1">
+                  <div className="flex gap-2">
+                    <NumberInput
+                      label="X"
+                      value={props.shadowOffsetX}
+                      onChange={(v) => handleChange("shadowOffsetX", v)}
+                      disabled={disabled}
+                    />
+                    <NumberInput
+                      label="Y"
+                      value={props.shadowOffsetY}
+                      onChange={(v) => handleChange("shadowOffsetY", v)}
+                      disabled={disabled}
+                    />
+                  </div>
+                  <div className="flex gap-2 items-center">
+                    <div className="w-8 shrink-0 flex items-center justify-center rounded-lg border border-transparent bg-white/[0.04] h-7">
+                      <span className="text-[10px] uppercase text-muted-foreground w-full text-center">B</span>
+                    </div>
+                    <SliderInput
+                      value={props.shadowBlur}
+                      onChange={(v) => handleChange("shadowBlur", v)}
+                      disabled={disabled}
+                      max={100}
+                      suffix="px"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
-            <div className="flex h-9 flex-1 items-center rounded-lg border border-transparent bg-white/[0.04] px-3 transition-colors focus-within:border-white/[0.1] hover:bg-white/[0.06]">
-              <input
-                disabled={disabled}
-                type="text"
-                placeholder="None"
-                value={disabled ? "" : props.stroke.toUpperCase()}
-                onChange={(e) => handleChange("stroke", e.target.value)}
-                className="w-full bg-transparent text-xs tracking-wider text-foreground outline-none disabled:opacity-50"
-              />
-            </div>
-          </div>
-          <div className="flex gap-2 items-center mt-1">
-            <div className="w-8 shrink-0 flex items-center justify-center rounded-lg border border-transparent bg-white/[0.04]">
-              <span className="text-[10px] uppercase text-muted-foreground w-full text-center">W</span>
-            </div>
-            <SliderInput
-              value={props.strokeWidth}
-              onChange={(v) => handleChange("strokeWidth", v)}
-              disabled={disabled || !props.stroke}
-              max={50}
-              suffix="px"
-            />
-          </div>
+          )}
         </div>
 
         <div className="h-px bg-white/[0.06]" />
 
-        {/* --- EFFECTS (Drop Shadow) --- */}
-        <div className="flex flex-col gap-3 relative">
+        {/* --- FRAME (Active Artboard) --- */}
+        <div className="flex flex-col gap-4">
           <span className="text-xs font-semibold tracking-wide text-white">
-            Effects
+            Frame
           </span>
-          <div className="flex items-center gap-3">
-            <div
-              className={`h-7 w-7 shrink-0 rounded-md border border-white/[0.1] shadow-inner cursor-pointer transition-transform hover:scale-105 relative ${
-                disabled ? "opacity-20 cursor-default hover:scale-100" : ""
-              }`}
-              style={{ backgroundColor: disabled ? "transparent" : props.shadowColor }}
-              onClick={(e) => {
-                if (disabled) return;
-                if (!showColorPicker || showColorPicker.type !== "shadow") {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const isBottomHalf = rect.top > window.innerHeight / 2;
-                  const safetyTop = Math.max(80, rect.top);
-                  
-                  setShowColorPicker({ 
-                    type: "shadow",
-                    mode: "solid",
-                    ...(isBottomHalf 
-                        ? { bottom: Math.max(12, window.innerHeight - rect.bottom) } 
-                        : { top: safetyTop }),
-                    right: window.innerWidth - rect.left + 12 
-                  });
-                } else {
-                  setShowColorPicker(false);
-                }
-              }}
-            />
-            <div className="flex-1">
-              <span className="text-xs font-medium text-muted-foreground">Drop Shadow</span>
+          
+           {!activeArtboard ? (
+            <div className="flex items-center justify-center h-20 rounded-lg border border-dashed border-white/[0.06] bg-white/[0.02]">
+              <span className="text-[10px] text-muted-foreground uppercase tracking-widest">No Artboard Selected</span>
             </div>
-          </div>
-          <div className="flex flex-col gap-2 mt-1">
-            <div className="flex gap-2">
-              <NumberInput
-                label="X"
-                value={props.shadowOffsetX}
-                onChange={(v) => handleChange("shadowOffsetX", v)}
-                disabled={disabled}
-              />
-              <NumberInput
-                label="Y"
-                value={props.shadowOffsetY}
-                onChange={(v) => handleChange("shadowOffsetY", v)}
-                disabled={disabled}
-              />
+          ) : (
+            <div className="flex flex-col gap-4">
+               {/* Background Picker */}
+               <div className="flex flex-col gap-3 relative">
+                 <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground">
+                   Background
+                 </span>
+                 <div className="flex items-center gap-3">
+                   <div
+                     className="h-7 w-7 shrink-0 rounded-md border border-white/[0.1] shadow-inner cursor-pointer transition-transform hover:scale-105"
+                     style={{ 
+                       background: typeof activeArtboard.background.fill === 'object' 
+                         ? `linear-gradient(90deg, ${(activeArtboard.background.fill as any).colorStops.map((s: any) => `${s.color} ${s.offset * 100}%`).join(', ')})`
+                         : (activeArtboard.background.fill as string || "transparent")
+                     }}
+                     onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const isBottomHalf = rect.top > window.innerHeight / 2;
+                        const safetyTop = Math.max(80, rect.top);
+                        
+                        const fill = activeArtboard.background.fill;
+                        const isGrad = fill && typeof fill === 'object' && 'type' in fill;
+
+                        setShowColorPicker({ 
+                          type: "frame-bg",
+                          mode: isGrad ? "gradient" : "solid",
+                          ...(isBottomHalf 
+                              ? { bottom: Math.max(12, window.innerHeight - rect.bottom) } 
+                              : { top: safetyTop }),
+                          right: window.innerWidth - rect.left + 12 
+                        });
+                     }}
+                   />
+                   <div className="flex h-9 flex-1 items-center rounded-lg border border-transparent bg-white/[0.04] px-3">
+                     <span className="text-[10px] tracking-wider text-foreground uppercase opacity-50">
+                       {typeof activeArtboard.background.fill === 'object' ? "Gradient" : (activeArtboard.background.fill as string || "#FFFFFF")}
+                     </span>
+                   </div>
+                 </div>
+               </div>
+
+               {/* Presets / Dimension */}
+               <div className="flex flex-col gap-3">
+                 <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground">
+                   Dimensions
+                 </span>
+                 <div className="relative">
+                   <button
+                     onClick={(e) => {
+                       const rect = e.currentTarget.getBoundingClientRect();
+                       const isBottomHalf = rect.top > window.innerHeight / 2;
+                       const safetyTop = Math.max(80, rect.top);
+                       setShowPresetPicker({
+                         ...(isBottomHalf 
+                             ? { bottom: Math.max(12, window.innerHeight - rect.bottom) } 
+                             : { top: safetyTop }),
+                         right: window.innerWidth - rect.left + 12 
+                       });
+                     }}
+                     className="flex h-9 w-full items-center justify-between rounded-lg border border-transparent bg-white/[0.04] px-3 transition-colors hover:bg-white/[0.06] group"
+                   >
+                     <span className="text-xs font-medium text-foreground group-hover:text-primary transition-colors">
+                       {ARTBOARD_PRESETS.find(p => p.width === activeArtboard.width && p.height === activeArtboard.height)?.name || "Custom Frame"}
+                     </span>
+                     <ChevronDown className="h-3.5 w-3.5 text-muted-foreground group-hover:text-white transition-colors" />
+                   </button>
+                 </div>
+                 <div className="flex gap-2">
+                    <div className="flex-1 flex items-center justify-between rounded-lg bg-white/[0.04] px-3 h-9">
+                      <span className="text-[10px] text-muted-foreground">W</span>
+                      <span className="text-xs text-white">{activeArtboard.width}</span>
+                    </div>
+                    <div className="flex-1 flex items-center justify-between rounded-lg bg-white/[0.04] px-3 h-9">
+                      <span className="text-[10px] text-muted-foreground">H</span>
+                      <span className="text-xs text-white">{activeArtboard.height}</span>
+                    </div>
+                 </div>
+               </div>
             </div>
-            <div className="flex gap-2 items-center">
-              <div className="w-8 shrink-0 flex items-center justify-center rounded-lg border border-transparent bg-white/[0.04]">
-                <span className="text-[10px] uppercase text-muted-foreground w-full text-center">B</span>
-              </div>
-              <SliderInput
-                value={props.shadowBlur}
-                onChange={(v) => handleChange("shadowBlur", v)}
-                disabled={disabled}
-                max={100}
-                suffix="px"
-              />
-            </div>
-          </div>
+          )}
         </div>
 
-        {/* --- TEXT SPECIFIC (If Text) --- */}
-        {(!disabled || lastType === 'i-text' || lastType === 'text') && (
-          <>
-            <div className="h-px bg-white/[0.06]" />
-            <div className="flex flex-col gap-3">
-              <span className="text-xs font-semibold tracking-wide text-white">
-                Text
-              </span>
-              <div className="flex flex-col gap-2">
-                <div className="flex h-9 items-center rounded-lg border border-transparent bg-white/[0.04] px-1 transition-colors focus-within:border-white/[0.1] hover:bg-white/[0.06]">
-                  <select
-                    value={props.fontFamily}
-                    onChange={(e) => handleChange("fontFamily", e.target.value)}
-                    className="w-full appearance-none bg-transparent px-2 text-xs text-foreground outline-none cursor-pointer"
-                  >
-                    <option value="Space Grotesk, sans-serif">
-                      Space Grotesk
-                    </option>
-                    <option value="Inter, sans-serif">Inter</option>
-                    <option value="Arial, sans-serif">Arial</option>
-                  </select>
-                </div>
-
-                <div className="flex gap-2">
-                  <div className="flex h-9 flex-1 items-center rounded-lg border border-transparent bg-white/[0.04] px-1 transition-colors focus-within:border-white/[0.1] hover:bg-white/[0.06]">
-                    <select
-                      value={props.fontWeight}
-                      onChange={(e) =>
-                        handleChange("fontWeight", e.target.value)
-                      }
-                      className="w-full appearance-none bg-transparent px-2 text-xs text-foreground outline-none cursor-pointer"
-                    >
-                      <option value="normal">Regular</option>
-                      <option value="bold">Bold</option>
-                      <option value="900">Black</option>
-                    </select>
-                  </div>
-
-                  <div className="w-24">
-                    <NumberInput
-                      label=""
-                      value={props.fontSize}
-                      onChange={(v) => handleChange("fontSize", v)}
-                      disabled={disabled}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex rounded-lg bg-white/[0.04] p-1 mt-1">
-                  {["left", "center", "right", "justify"].map((align) => (
-                    <button
-                      key={align}
-                      onClick={() => handleChange("textAlign", align)}
-                      className={`flex h-7 flex-1 items-center justify-center rounded-md transition-colors ${
-                        props.textAlign === align
-                          ? "bg-white/[0.08] text-white shadow-sm"
-                          : "text-muted-foreground hover:bg-white/[0.06] hover:text-white"
-                      }`}
-                      title={`Align ${align}`}
-                    >
-                      <span className="text-[10px] uppercase font-medium">
-                        {align[0]}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </>
-        )}
-
         {/* Placeholders to keep height consistent when disabled */}
-        {disabled &&
+        {disabled && !selectedArtboardId &&
           Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="h-8 rounded-lg bg-white/[0.02]" />
           ))}
@@ -1064,10 +1247,16 @@ export default function PropertiesPanel() {
             Solid
           </button>
           <button
-            disabled={showColorPicker.type === 'shadow'}
+            disabled={(showColorPicker.type as string) === 'shadow' || (showColorPicker.type as string) === 'frame-bg'}
             onClick={() => {
               setShowColorPicker({ ...showColorPicker, mode: "gradient" });
-              applyGradient(gradientState);
+              if ((showColorPicker.type as string) === 'frame-bg') {
+                // Handle artboard gradient specifically if needed, 
+                // for now apply to active gradient state
+                applyGradient(gradientState);
+              } else {
+                 applyGradient(gradientState);
+              }
             }}
             className={`flex-1 flex items-center justify-center rounded-md text-[10px] font-bold uppercase tracking-wider transition-colors disabled:opacity-20 ${
               showColorPicker.mode === "gradient" ? "bg-white/[0.08] text-white" : "text-muted-foreground hover:text-white"
@@ -1102,6 +1291,10 @@ export default function PropertiesPanel() {
                 const newState = { ...gradientState, stops: newStops };
                 setGradientState(newState);
                 applyGradient(newState);
+              } else if ((showColorPicker.type as string) === 'frame-bg') {
+                if (activeArtboard) {
+                  updateArtboard(activeArtboard.id, { fill: color });
+                }
               } else {
                 handleChange(showColorPicker.type as any, color);
               }
@@ -1128,6 +1321,10 @@ export default function PropertiesPanel() {
                     const newState = { ...gradientState, stops: newStops };
                     setGradientState(newState);
                     applyGradient(newState);
+                  } else if ((showColorPicker.type as string) === 'frame-bg') {
+                    if (activeArtboard) {
+                      updateArtboard(activeArtboard.id, { fill: swatch });
+                    }
                   } else {
                     handleChange(showColorPicker.type as any, swatch);
                   }
@@ -1142,6 +1339,176 @@ export default function PropertiesPanel() {
       </div>,
       document.body
     )}
+    {showPresetPicker && typeof document !== "undefined" && createPortal(
+      <div
+        ref={presetPickerRef}
+        className="fixed z-[99999] overflow-hidden rounded-xl border border-white/[0.08] bg-[#0d0d0d]/95 shadow-2xl backdrop-blur-3xl animate-in fade-in zoom-in-95 duration-200"
+        style={{ 
+          width: "220px", // Thinner as requested
+          ...(showPresetPicker.top !== undefined ? { top: `${showPresetPicker.top}px` } : {}),
+          ...(showPresetPicker.bottom !== undefined ? { bottom: `${showPresetPicker.bottom}px` } : {}),
+          right: `${showPresetPicker.right}px`
+        }}
+      >
+        <div className="flex items-center justify-between p-3 border-b border-white/[0.06]">
+          <span className="text-[10px] font-bold uppercase tracking-widest text-[#ececec]">Presets</span>
+          <button 
+            onClick={() => setShowPresetPicker(false)}
+            className="rounded-lg p-1 text-muted-foreground hover:bg-white/[0.08] hover:text-[#ececec]"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+        
+        <div className="max-h-[300px] overflow-y-auto p-2 custom-scrollbar space-y-4">
+          {(() => {
+            const grouped = getPresetsByCategory();
+            return PRESET_CATEGORIES.map((cat) => {
+              const items = grouped[cat.id] || [];
+              if (items.length === 0) return null;
+              const Icon = cat.icon;
+
+              return (
+                <div key={cat.id} className="space-y-1">
+                <div className="flex items-center gap-2 px-2 py-1">
+                  <Icon className="h-3 w-3 text-primary" />
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground">
+                    {cat.name}
+                  </span>
+                </div>
+                <div className="flex flex-col">
+                  {items.map((item) => (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        if (activeArtboard) {
+                          updateArtboard(activeArtboard.id, { width: item.width, height: item.height });
+                        }
+                        setShowPresetPicker(false);
+                      }}
+                      className="flex flex-col items-start rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/[0.06] group"
+                    >
+                      <span className="text-[11px] font-medium text-[#ececec] group-hover:text-primary transition-colors">
+                        {item.name}
+                      </span>
+                      <span className="text-[9px] text-muted-foreground">
+                        {item.width} × {item.height} px
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          });
+        })()}
+      </div>
+        
+        <style jsx>{`
+          .custom-scrollbar::-webkit-scrollbar { width: 3px; }
+          .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+          .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+          }
+        `}</style>
+      </div>,
+      document.body
+    )}
     </>
+  );
+}
+function AssetsPanel() {
+  const { assets, uploadAssets, removeAsset, replaceMockupContent, addAssetToCanvas } = useWorkspace();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  return (
+    <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center justify-between p-4 pb-2">
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground/60">
+          Library ({assets.length})
+        </span>
+        <button
+          onClick={() => fileInputRef.current?.click()}
+          className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/[0.06] text-muted-foreground transition-all hover:bg-primary/20 hover:text-primary"
+        >
+          <Plus className="h-4 w-4" />
+        </button>
+        <input
+          type="file"
+          ref={fileInputRef}
+          multiple
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => uploadAssets(e.target.files)}
+        />
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4 pt-2 [&::-webkit-scrollbar]:hidden">
+        {assets.length === 0 ? (
+          <div className="flex h-64 flex-col items-center justify-center space-y-3 rounded-2xl border border-dashed border-white/[0.06] bg-white/[0.02] p-8 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/[0.04] text-muted-foreground">
+              <ImageIcon className="h-6 w-6 opacity-40" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-foreground/80">
+                No assets yet
+              </p>
+              <p className="text-[10px] leading-relaxed text-muted-foreground">
+                Upload screenshots or brand images to use in your designs
+              </p>
+            </div>
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="rounded-lg bg-white/[0.06] px-3 py-1.5 text-[10px] font-medium transition-colors hover:bg-white/[0.1] hover:text-foreground"
+            >
+              Upload Files
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            {assets.map((asset) => (
+              <div
+                key={asset.id}
+                className="group relative aspect-[3/4] overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.02] transition-all hover:border-primary/40"
+              >
+                <img
+                  src={asset.url}
+                  alt={asset.name}
+                  className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
+                />
+                
+                {/* Overlay Controls */}
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 opacity-0 backdrop-blur-[2px] transition-opacity group-hover:opacity-100">
+                  <div className="flex gap-2">
+                    <button
+                      title="Add to Canvas"
+                      onClick={() => addAssetToCanvas(asset.url)}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-primary transition-colors"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                    <button
+                      title="Replace in Mockup"
+                      onClick={() => replaceMockupContent(asset.url)}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-primary transition-colors"
+                    >
+                      <Maximize className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Delete Button (Corner) */}
+                <button
+                  onClick={() => removeAsset(asset.id)}
+                  className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-md bg-black/40 text-muted-foreground opacity-0 transition-opacity hover:bg-red-500 hover:text-white group-hover:opacity-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
