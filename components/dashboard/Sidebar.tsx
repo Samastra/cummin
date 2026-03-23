@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 const mainNav = [
   { label: "Templates", icon: LayoutGrid, href: "#" },
   { label: "Saved Projects", icon: Bookmark, href: "#" },
-  { label: "Assets", icon: FileText, href: "#" },
+  { label: "Brand Soul", icon: FileText, href: "/dashboard/brand-soul" },
   { label: "Settings", icon: Settings, href: "#" },
 ];
 

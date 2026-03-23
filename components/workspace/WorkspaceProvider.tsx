@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import * as fabric from "fabric";
 
+
 interface Artboard {
   id: string;
   name: string;
@@ -308,6 +309,8 @@ export function WorkspaceProvider({
       selectionColor: "rgba(234, 88, 12, 0.1)",
       selectionBorderColor: "#ea580c",
       preserveObjectStacking: true,
+      defaultCursor: "default",
+      hoverCursor: "default",
     });
 
     canvasRef.current = canvas;
@@ -468,6 +471,7 @@ export function WorkspaceProvider({
       lastPanPoint.current = null;
       if (!spacePressed.current) {
         canvas.defaultCursor = "default";
+        canvas.hoverCursor = "default";
         canvas.selection = true;
       }
     });
@@ -508,6 +512,7 @@ export function WorkspaceProvider({
         e.preventDefault();
         spacePressed.current = true;
         canvas.defaultCursor = "grab";
+        canvas.hoverCursor = "grab";
         canvas.selection = false;
         canvas.discardActiveObject();
         canvas.requestRenderAll();
@@ -517,9 +522,12 @@ export function WorkspaceProvider({
     const handleKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") {
         spacePressed.current = false;
-        canvas.defaultCursor = "default";
-        canvas.selection = true;
-        canvas.requestRenderAll();
+        if (canvasRef.current) {
+          canvasRef.current.defaultCursor = "default";
+          canvasRef.current.hoverCursor = "default";
+          canvasRef.current.selection = true;
+          canvasRef.current.requestRenderAll();
+        }
       }
     };
 
